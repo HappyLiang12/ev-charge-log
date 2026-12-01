@@ -34,7 +34,7 @@ Both screenshots are real WKWebView captures of the family and owner views at a 
 - Peak/off-peak split is estimated by session duration; Tesla does not expose a per-minute power curve.
 - Recent records with start and end times, kWh, estimated cost, and real delete. Deleting a Tesla-linked record releases it back to `unassigned` for another car to claim. The end date is included when a session crosses midnight.
 - kWh and estimated cost per car for a selectable period; peak/off-peak split; CLP rate month and fallback warning. The period selector includes `全部月份`, calendar months, and every saved bill period. With at least one bill, the latest bill period is selected by default so the summary lines up with the bill.
-- Owner period totals, one `待配對` list that combines manual starts and unassigned charger sessions, rate cards (latest month first; older months collapsed), and copyable family links. Unassigned sessions keep the latest 24 hours open and collapse older months and days. Archived unassigned sessions stay in the Sheet for audit but are excluded from the owner pending list.
+- Owner period totals, one `待配對` list that combines manual starts and unassigned charger sessions, rate cards (latest month first; older months collapsed), and copyable family links. Unassigned sessions keep the latest 24 hours open and collapse older months and days. Archived unassigned sessions stay in the Sheet for audit but are excluded from the owner payload and pending list.
 - UI times use 12-hour AM/PM; unassigned rows show both start and end times. CSV keeps 24-hour times.
 - Month and day groups remember their open state after a claim or assign, so several sessions can be handled without reopening the groups.
 - The family view shows the period summary first, published bill shares, unassigned sessions from the last 30 days, recent records, the same rate cards as the owner view, and export. Older unassigned sessions stay owner-only. Archived unassigned sessions are excluded from the family payload. Only published bills are visible; the family summary defaults to the latest published bill period.
@@ -150,7 +150,7 @@ Every script-written tab (`Snapshots`, `Feedback`, `Ignored`, `Rates`, `Bills`, 
 - Tesla session keys are `<din or target_id>:<start-seconds>`.
 - Date-formatted `startAt`/Tesla cells are normalized to ISO; `日期` and `時間` are derived from `startAt` in Asia/Hong_Kong.
 - `evidenceUrl` is the private Drive link to the chosen crop; family payloads strip it. `suggestedCar`, `suggestionConfidence`, `suggestionPlate`, `suggestionStatus`, `identifiedAt`, `suggestionEngine`, and `suggestionSnapshotId` are written by the identifier and never change `car`. `suggestionStatus` is `matched`, `unknown`, `rate_limited`, or `error`; `suggestionEngine` is `plate`, `vlm`, or empty.
-- `archivedAt` is set by the one-time `archiveOldUnassignedSessions(days)` helper (default 30 days). Archiving is non-destructive: the row and Tesla key remain, archived unassigned sessions disappear from owner/family pending, and bill-period validation still counts them as unassigned so a historical bill cannot be published accidentally.
+- `archivedAt` is set by the one-time `archiveOldUnassignedSessions(days)` helper (default 30 days). Archiving is non-destructive: the row and Tesla key remain, archived unassigned sessions disappear from owner/family payloads and pending lists, and bill-period validation still counts them as unassigned so a historical bill cannot be published accidentally.
 
 ### `Cars`
 

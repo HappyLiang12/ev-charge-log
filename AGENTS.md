@@ -59,7 +59,7 @@ Useful invariants:
 
 Do not treat the family UI filter as backend scope. Family unassigned payloads exclude archived records, but the server still returns unarchived unassigned rows to family clients and the UI applies the 30-day display window.
 
-Historical unassigned records older than 30 days are expected to be archived, not deleted. Use `archiveOldUnassignedSessions(days)` from the Apps Script editor after explicit approval; it sets `archivedAt`, keeps the Log row and Tesla key, and removes the row from owner/family pending. Archived rows still count in bill-period validation.
+Historical unassigned records older than 30 days are expected to be archived, not deleted. Use `archiveOldUnassignedSessions(days)` from the Apps Script editor after explicit approval; it sets `archivedAt`, keeps the Log row and Tesla key, and removes the row from owner/family payloads and pending lists. Archived rows still count in bill-period validation.
 
 ### UI
 
