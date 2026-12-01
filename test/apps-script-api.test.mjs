@@ -574,6 +574,41 @@ test('doGet returns only the requested car records and the owner returns all rec
   assert.match(receive(env, { car: 'BAD CAR' }).error, /Invalid car id/);
 });
 
+test('archiveOldUnassignedSessions hides old unassigned from family and preserves rows', () => {
+  const oldIso = new Date(Date.now() - 60 * 86400000).toISOString();
+  const recentIso = new Date(Date.now() - 2 * 86400000).toISOString();
+  const archivedHeader = [...LOG_HEADER, 'archivedAt'];
+  const env = setup({
+    sheets: {
+      Log: [
+        archivedHeader,
+        row({ 0: 'u-old', 1: oldIso, 4: 'unassigned', 11: 'din:old', 12: 'tesla' }),
+        row({ 0: 'u-recent', 1: recentIso, 4: 'unassigned', 11: 'din:recent', 12: 'tesla' }),
+        row({ 0: 'assigned-old', 1: oldIso, 4: 'model3', 5: 20, 6: 3600, 11: 'din:a', 12: 'tesla' }),
+      ],
+      Cars: [CARS_HEADER, ['model3', 'Model 3', 'TRUE', 'x']],
+      Rates: [RATES_HEADER, RATE_ROW],
+    },
+  });
+  const result = plain(env.call('archiveOldUnassignedSessions', 30));
+  assert.equal(result.ok, true);
+  assert.equal(result.archived, 1);
+
+  const records = plain(env.call('readLog_'));
+  assert.ok(records.find((record) => record.id === 'u-old').archivedAt);
+  assert.equal(records.find((record) => record.id === 'u-recent').archivedAt, null);
+  assert.equal(records.find((record) => record.id === 'assigned-old').archivedAt, null);
+
+  const family = receive(env, { car: 'model3' });
+  assert.deepEqual(family.unassigned.map((record) => record.id), ['u-recent']);
+  const owner = receive(env, { owner: '1' });
+  assert.equal(owner.records.length, 2);
+  assert.equal(owner.records.some((record) => record.id === 'u-old'), false);
+
+  const again = plain(env.call('archiveOldUnassignedSessions', 30));
+  assert.equal(again.archived, 0);
+});
+
 test('doGet latest returns the newest snapshot and its crop', () => {
   const env = setup({
     sheets: {
@@ -588,8 +623,9 @@ test('doGet latest returns the newest snapshot and its crop', () => {
   assert.equal(result.ok, true);
   assert.equal(result.snapshot.id, 'snap-new');
   assert.equal(result.snapshot.capturedAt, '2026-11-21T09:07:07.000Z');
-  assert.equal(result.snapshot.driveFileId, 'file-new');
   assert.equal(result.snapshot.crop, 'full');
+  assert.equal(Object.hasOwn(result.snapshot, 'driveFileId'), false);
+  assert.equal(Object.hasOwn(result.snapshot, 'driveUrl'), false);
   assert.ok(result.serverTime);
 });
 
@@ -2090,7 +2126,7 @@ test('policy suppresses a low-precision VLM combination', () => {
 const IDENTIFY_HEADER = [
   ...LOG_HEADER, 'evidenceUrl', 'suggestedCar', 'suggestionConfidence',
   'suggestionPlate', 'suggestionStatus', 'identifiedAt', 'suggestionEngine',
-  'suggestionSnapshotId',
+  'suggestionSnapshotId', 'archivedAt',
 ];
 
 const SNAPSHOT_HEADER = [

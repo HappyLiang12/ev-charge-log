@@ -80,6 +80,7 @@ const record = (overrides = {}) => ({
   identifiedAt: null,
   suggestionEngine: '',
   suggestionSnapshotId: '',
+  archivedAt: null,
   ...overrides,
 });
 

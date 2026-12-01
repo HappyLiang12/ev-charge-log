@@ -151,6 +151,26 @@ test('owner UI: pending count chip and data freshness are visible', { timeout: 2
   }
 });
 
+test('owner UI: archived unassigned records are excluded from pending', { timeout: 20000 }, async () => {
+  const archivedAt = new Date().toISOString();
+  const recentIso = new Date(Date.now() - 2 * 86400000).toISOString();
+  const sheets = defaultSheets({
+    records: [
+      { ...unassignedRecord('u-archived', recentIso, 'din:archived'), archivedAt },
+      unassignedRecord('u-recent', recentIso, 'din:recent'),
+    ],
+  });
+  const harness = await createHarness({ sheets });
+  const ui = await loadUi({ apiUrl: harness.apiUrl, query: '?owner=1' });
+  try {
+    await waitFor(() => /待配對 1/.test(ui.document.getElementById('ownerPendingCount').textContent), 12000);
+    assert.match(ui.document.getElementById('ownerPendingCount').textContent, /待配對 1/);
+  } finally {
+    ui.close();
+    await harness.close();
+  }
+});
+
 test('owner UI: no snapshot shows a camera placeholder instead of hiding the panel', { timeout: 20000 }, async () => {
   const harness = await createHarness();
   const ui = await loadUi({ apiUrl: harness.apiUrl, query: '?owner=1' });

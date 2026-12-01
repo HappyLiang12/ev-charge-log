@@ -906,7 +906,7 @@ export function initOwner({ apiUrl }) {
     els.legacy.textContent = legacy > 0 ? `Legacy 紀錄 ${legacy} 筆，未計入以上月結。` : '';
 
     const pending = state.records.filter((record) => (
-      record.car === 'unassigned'
+      (record.car === 'unassigned' && !record.archivedAt)
       || (record.car && record.car !== 'unassigned' && record.kWh === null && record.source !== 'legacy')
     ));
     els.pending.replaceChildren();

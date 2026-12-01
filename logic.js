@@ -89,6 +89,7 @@ export function normalizeRecord(value) {
     identifiedAt: nullableDate(value.identifiedAt),
     suggestionEngine: text(value.suggestionEngine),
     suggestionSnapshotId: text(value.suggestionSnapshotId),
+    archivedAt: nullableDate(value.archivedAt),
   };
 }
 

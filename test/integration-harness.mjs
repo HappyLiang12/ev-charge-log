@@ -17,6 +17,7 @@ export const LOG_HEADER = [
   'teslaStartAt', 'teslaEndAt', 'peakKWh', 'offPeakKWh', 'teslaKey', 'source',
   'evidenceUrl', 'suggestedCar', 'suggestionConfidence', 'suggestionPlate',
   'suggestionStatus', 'identifiedAt', 'suggestionEngine', 'suggestionSnapshotId',
+  'archivedAt',
 ];
 export const FEEDBACK_HEADER = [
   'id', 'recordId', 'startAt', 'engine', 'suggestedCar', 'chosenCar',
@@ -117,6 +118,7 @@ export function logRow(record) {
     record.suggestionConfidence ?? '', record.suggestionPlate ?? '',
     record.suggestionStatus ?? '', record.identifiedAt ?? '',
     record.suggestionEngine ?? '', record.suggestionSnapshotId ?? '',
+    record.archivedAt ?? '',
   ];
 }
 
