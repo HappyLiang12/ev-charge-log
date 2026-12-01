@@ -266,6 +266,18 @@ function setup() {
   };
 }
 
+function archiveOldUnassignedSessions(days) {
+  var ageDays = Number(days);
+  if (!isFinite(ageDays) || ageDays < 1) ageDays = 30;
+  var nowMs = Date.now();
+  var cutoffIso = new Date(nowMs - ageDays * 86400000).toISOString();
+  var archivedAtIso = new Date(nowMs).toISOString();
+  var archived = withScriptLock_(function () {
+    return archiveUnassignedBefore_(cutoffIso, archivedAtIso);
+  });
+  return { ok: true, archived: archived, cutoff: cutoffIso, archivedAt: archivedAtIso };
+}
+
 function merge_(base, extra) {
   var out = {};
   for (var key in base) if (Object.prototype.hasOwnProperty.call(base, key)) out[key] = base[key];
@@ -297,7 +309,9 @@ function familyPayload_(carId) {
     cars: readCars_(),
     snapshotCoverage: snapshotCoverage_(),
     records: stripFamilyRecord_(records.filter(function (record) { return record.car === car.id; })),
-    unassigned: stripFamilyRecord_(records.filter(function (record) { return record.car === 'unassigned'; })),
+    unassigned: stripFamilyRecord_(records.filter(function (record) {
+      return record.car === 'unassigned' && !record.archivedAt;
+    })),
     rates: readRates_(),
     bills: familyBillShares_(car.id),
     serverTime: new Date().toISOString(),
@@ -307,7 +321,7 @@ function familyPayload_(carId) {
 // Family payloads carry only what the family UI needs: no evidence link, no
 // engine, and no snapshot id. Least privilege keeps internal provenance out of
 // a capability URL.
-var FAMILY_HIDDEN_FIELDS_ = { evidenceUrl: true, suggestionEngine: true, suggestionSnapshotId: true };
+var FAMILY_HIDDEN_FIELDS_ = { evidenceUrl: true, suggestionEngine: true, suggestionSnapshotId: true, archivedAt: true };
 
 function stripFamilyRecord_(records) {
   return records.map(function (record) {
@@ -368,8 +382,6 @@ function latestSnapshotPayload_() {
     snapshot: snapshot ? {
       id: snapshot.id,
       capturedAt: snapshot.capturedAt,
-      driveUrl: snapshot.driveUrl,
-      driveFileId: snapshot.driveFileId,
       width: snapshot.width,
       height: snapshot.height,
       crop: snapshot.crop,
@@ -547,7 +559,7 @@ function ownerPayload_() {
     ok: true,
     cars: readCars_(),
     snapshotCoverage: snapshotCoverage_(),
-    records: readLog_(),
+    records: readLog_().filter(function (record) { return !record.archivedAt; }),
     rates: readRates_(),
     bills: readBills_(),
     sheetUrl: sheetUrl_(),

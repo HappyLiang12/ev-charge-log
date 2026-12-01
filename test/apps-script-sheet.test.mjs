@@ -135,6 +135,7 @@ const record = {
   identifiedAt: null,
   suggestionEngine: '',
   suggestionSnapshotId: '',
+  archivedAt: null,
 };
 
 test('readLog_ migrates the old header in place and marks old rows legacy', () => {
@@ -153,7 +154,7 @@ test('readLog_ migrates the old header in place and marks old rows legacy', () =
   assert.equal(rows[0].date, '2026-11-01');
   assert.deepEqual(
     env.values('Log')[0].slice(4),
-    ['car', 'kWh', 'durationSec', 'teslaStartAt', 'teslaEndAt', 'peakKWh', 'offPeakKWh', 'teslaKey', 'source', 'evidenceUrl', 'suggestedCar', 'suggestionConfidence', 'suggestionPlate', 'suggestionStatus', 'identifiedAt', 'suggestionEngine', 'suggestionSnapshotId'],
+    ['car', 'kWh', 'durationSec', 'teslaStartAt', 'teslaEndAt', 'peakKWh', 'offPeakKWh', 'teslaKey', 'source', 'evidenceUrl', 'suggestedCar', 'suggestionConfidence', 'suggestionPlate', 'suggestionStatus', 'identifiedAt', 'suggestionEngine', 'suggestionSnapshotId', 'archivedAt'],
   );
   assert.equal(env.values('Log')[1][0], 'old-1');
 });
@@ -168,7 +169,7 @@ test('appendLog_ writes the logical fields into the mapped columns', () => {
     'id', 'startAt', '日期', '時間', 'car', 'kWh', 'durationSec', 'teslaStartAt',
     'teslaEndAt', 'peakKWh', 'offPeakKWh', 'teslaKey', 'source', 'evidenceUrl',
     'suggestedCar', 'suggestionConfidence', 'suggestionPlate', 'suggestionStatus', 'identifiedAt',
-    'suggestionEngine', 'suggestionSnapshotId',
+    'suggestionEngine', 'suggestionSnapshotId', 'archivedAt',
   ]);
   assert.equal(sheetRows[1][2], '2026-11-14');
   assert.equal(sheetRows[1][3], '13:00');

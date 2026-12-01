@@ -57,7 +57,9 @@ Useful invariants:
 - Latest snapshot age, `snapshotCoverage`, and live charger status are plausible for the current time.
 - Bill allocation uses only assigned records inside the bill period, and bills stay unpublished when the period has unassigned sessions.
 
-Do not treat the family UI filter as backend scope. Known current behavior: the family payload still contains all unassigned records, including older rows, and `claim` does not enforce the 30-day family display window.
+Do not treat the family UI filter as backend scope. Family unassigned payloads exclude archived records, but the server still returns unarchived unassigned rows to family clients and the UI applies the 30-day display window.
+
+Historical unassigned records older than 30 days are expected to be archived, not deleted. Use `archiveOldUnassignedSessions(days)` from the Apps Script editor after explicit approval; it sets `archivedAt`, keeps the Log row and Tesla key, and removes the row from owner/family pending. Archived rows still count in bill-period validation.
 
 ### UI
 
@@ -76,7 +78,7 @@ If the UI could not be exercised, say so explicitly. Do not claim a visual check
 These mutate shared state and require explicit user approval before running:
 
 - Apps Script deployment or version changes.
-- `sync`, `claim`, `liveClaim`, `assign`, `reassign`, `delete`, `ignore`, bill save, bill publish.
+- `sync`, `claim`, `liveClaim`, `assign`, `reassign`, `delete`, `ignore`, bill save, bill publish, `archiveOldUnassignedSessions`.
 - Any direct Sheet, Drive, or Script Property write.
 - Pushing, merging, force-pushing, or changing shared CI/CD configuration.
 
@@ -117,7 +119,7 @@ Verification after adding a reference:
 
 ## Current known traps
 
-- `?latest=1` currently returns `driveUrl` and `driveFileId`; family clients can see this metadata.
+- `?latest=1` must not return `driveUrl` or `driveFileId`; family clients receive only id, capture time, dimensions, and crop.
 - The Sheet is link-shared by owner choice; it contains plates, feedback, and private evidence links.
 - Saving Apps Script code does not deploy a new version.
 - A temporary helper used in the Apps Script editor must be deleted and verified absent before finishing.

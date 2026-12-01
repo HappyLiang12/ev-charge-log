@@ -3,6 +3,7 @@ var LOG_COLUMNS = [
   'teslaStartAt', 'teslaEndAt', 'peakKWh', 'offPeakKWh', 'teslaKey', 'source',
   'evidenceUrl', 'suggestedCar', 'suggestionConfidence', 'suggestionPlate',
   'suggestionStatus', 'identifiedAt', 'suggestionEngine', 'suggestionSnapshotId',
+  'archivedAt',
 ];
 var LOCAL_STAMP_COLUMN = '本地時間（HKT）';
 var SNAPSHOTS_COLUMNS = [
@@ -152,6 +153,7 @@ function normalizeLogRow_(row) {
     identifiedAt: isoValue_(row.identifiedAt) || null,
     suggestionEngine: String(row.suggestionEngine || '').trim(),
     suggestionSnapshotId: String(row.suggestionSnapshotId || '').trim(),
+    archivedAt: isoValue_(row.archivedAt) || null,
   };
 }
 
@@ -202,6 +204,30 @@ function updateLog_(id, patch) {
     return normalizeLogRow_(current);
   }
   return null;
+}
+
+function archiveUnassignedBefore_(cutoffIso, archivedAtIso) {
+  var sheet = sheetNamed_(openSpreadsheet_(), 'Log', LOG_COLUMNS);
+  var values = sheet.getDataRange().getValues();
+  if (values.length < 2) return 0;
+  var header = values[0].map(function (value) { return String(value || '').trim(); });
+  var carCol = header.indexOf('car');
+  var startCol = header.indexOf('startAt');
+  var archivedCol = header.indexOf('archivedAt');
+  var cutoffMs = Date.parse(cutoffIso);
+  if (carCol === -1 || startCol === -1 || archivedCol === -1 || !isFinite(cutoffMs)) return 0;
+  var archived = 0;
+  for (var i = 1; i < values.length; i += 1) {
+    while (values[i].length < header.length) values[i].push('');
+    if (String(values[i][carCol] || '').trim() !== 'unassigned') continue;
+    if (String(values[i][archivedCol] || '').trim() !== '') continue;
+    var startMs = Date.parse(isoValue_(values[i][startCol]));
+    if (!isFinite(startMs) || startMs >= cutoffMs) continue;
+    values[i][archivedCol] = archivedAtIso;
+    archived += 1;
+  }
+  if (archived) sheet.getRange(1, 1, values.length, header.length).setValues(values);
+  return archived;
 }
 
 function deleteLog_(id) {

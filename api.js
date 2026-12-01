@@ -63,8 +63,6 @@ export async function fetchLatestSnapshot(apiUrl, fetchImpl = fetch) {
   return {
     id: String(raw.id),
     capturedAt: String(raw.capturedAt || ''),
-    driveUrl: String(raw.driveUrl || ''),
-    driveFileId: String(raw.driveFileId || ''),
     width: Number.isFinite(width) ? width : null,
     height: Number.isFinite(height) ? height : null,
     crop: String(raw.crop || ''),

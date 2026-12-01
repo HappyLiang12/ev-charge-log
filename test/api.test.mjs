@@ -106,12 +106,12 @@ test('fetchLatestSnapshot requests the latest snapshot and normalizes it', async
   assert.deepEqual(snapshot, {
     id: 'snap-1',
     capturedAt: '2026-11-21T09:07:07.000Z',
-    driveUrl: 'https://drive.google.com/file/d/file-1/view',
-    driveFileId: 'file-1',
     width: 1920,
     height: 1080,
     crop: 'full',
   });
+  assert.equal(Object.hasOwn(snapshot, 'driveUrl'), false);
+  assert.equal(Object.hasOwn(snapshot, 'driveFileId'), false);
 });
 
 test('fetchLatestSnapshot returns null when no snapshot exists', async () => {

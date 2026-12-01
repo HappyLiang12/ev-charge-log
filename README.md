@@ -34,10 +34,10 @@ Both screenshots are real WKWebView captures of the family and owner views at a 
 - Peak/off-peak split is estimated by session duration; Tesla does not expose a per-minute power curve.
 - Recent records with start and end times, kWh, estimated cost, and real delete. Deleting a Tesla-linked record releases it back to `unassigned` for another car to claim. The end date is included when a session crosses midnight.
 - kWh and estimated cost per car for a selectable period; peak/off-peak split; CLP rate month and fallback warning. The period selector includes `全部月份`, calendar months, and every saved bill period. With at least one bill, the latest bill period is selected by default so the summary lines up with the bill.
-- Owner period totals, one `待配對` list that combines manual starts and unassigned charger sessions, rate cards (latest month first; older months collapsed), and copyable family links. Unassigned sessions keep the latest 24 hours open and collapse older months and days.
+- Owner period totals, one `待配對` list that combines manual starts and unassigned charger sessions, rate cards (latest month first; older months collapsed), and copyable family links. Unassigned sessions keep the latest 24 hours open and collapse older months and days. Archived unassigned sessions stay in the Sheet for audit but are excluded from the owner pending list.
 - UI times use 12-hour AM/PM; unassigned rows show both start and end times. CSV keeps 24-hour times.
 - Month and day groups remember their open state after a claim or assign, so several sessions can be handled without reopening the groups.
-- The family view shows the period summary first, published bill shares, unassigned sessions from the last 30 days, recent records, the same rate cards as the owner view, and export. Older unassigned sessions stay owner-only. Only published bills are visible; the family summary defaults to the latest published bill period.
+- The family view shows the period summary first, published bill shares, unassigned sessions from the last 30 days, recent records, the same rate cards as the owner view, and export. Older unassigned sessions stay owner-only. Archived unassigned sessions are excluded from the family payload. Only published bills are visible; the family summary defaults to the latest published bill period.
 - Owner QR code per car: scanning it opens `?car=<id>&start=1` and records the start automatically, so no start button press is needed. The owner can download the QR and stick it next to the charger or car.
 - Live charging card whenever the Wall Connector reports charging, even without a manual start: state, power, and the last sample time come from Tesla. The card does not show an estimated kWh/cost; the completed Tesla session provides the numbers. While the charger is charging without a start, the family start button is disabled (`充電樁充電中…`) because a late start cannot merge with the session, and the completed session appears after the next sync. Status responses are cached for four minutes, so several open views share one Tesla call per window.
 - CSV export for family and owner, with UTF-8 BOM, CRLF, and RFC 4180 escaping.
@@ -143,13 +143,14 @@ Every script-written tab (`Snapshots`, `Feedback`, `Ignored`, `Rates`, `Bills`, 
 
 ### `Log`
 
-`id`, `startAt`, `日期`, `時間`, `car`, `kWh`, `durationSec`, `teslaStartAt`, `teslaEndAt`, `peakKWh`, `offPeakKWh`, `teslaKey`, `source`, `evidenceUrl`, `suggestedCar`, `suggestionConfidence`, `suggestionPlate`, `suggestionStatus`, `identifiedAt`, `suggestionEngine`, `suggestionSnapshotId`.
+`id`, `startAt`, `日期`, `時間`, `car`, `kWh`, `durationSec`, `teslaStartAt`, `teslaEndAt`, `peakKWh`, `offPeakKWh`, `teslaKey`, `source`, `evidenceUrl`, `suggestedCar`, `suggestionConfidence`, `suggestionPlate`, `suggestionStatus`, `identifiedAt`, `suggestionEngine`, `suggestionSnapshotId`, `archivedAt`.
 
 - `source`: `manual`, `tesla`, `tesla+manual`, or `legacy`.
 - Old rows without `car` are `legacy`; they are preserved and excluded from billing CSV.
 - Tesla session keys are `<din or target_id>:<start-seconds>`.
 - Date-formatted `startAt`/Tesla cells are normalized to ISO; `日期` and `時間` are derived from `startAt` in Asia/Hong_Kong.
 - `evidenceUrl` is the private Drive link to the chosen crop; family payloads strip it. `suggestedCar`, `suggestionConfidence`, `suggestionPlate`, `suggestionStatus`, `identifiedAt`, `suggestionEngine`, and `suggestionSnapshotId` are written by the identifier and never change `car`. `suggestionStatus` is `matched`, `unknown`, `rate_limited`, or `error`; `suggestionEngine` is `plate`, `vlm`, or empty.
+- `archivedAt` is set by the one-time `archiveOldUnassignedSessions(days)` helper (default 30 days). Archiving is non-destructive: the row and Tesla key remain, archived unassigned sessions disappear from owner/family pending, and bill-period validation still counts them as unassigned so a historical bill cannot be published accidentally.
 
 ### `Cars`
 
@@ -380,7 +381,7 @@ The response envelope is `{ ok: true, ... }` or `{ ok: false, error }`. Apps Scr
 - A car QR encodes the same family URL plus `start=1`; anyone who scans it can start a charge for that car. Treat the QR like the family link.
 - The owner view is selected by `?owner` and has no key or login. Anyone who has the app URL and adds `?owner` can sync Tesla, refresh rates, assign sessions, and export. Keep the owner URL private; this is an accepted trade-off for a family-only app.
 - Tesla credentials live only in Script Properties.
-- Snapshot JPEGs are stored in a private Drive folder; nothing is published. Family payloads omit `evidenceUrl`, so a family link never receives the Drive link. Record images are served through `?recordImage=<recordId>` without authentication, the same capability model as the rest of the API.
+- Snapshot JPEGs are stored in a private Drive folder; nothing is published. Family payloads omit `evidenceUrl`, and `?latest=1` omits Drive IDs, so a family link never receives the Drive link. Record images are served through `?recordImage=<recordId>` without authentication, the same capability model as the rest of the API.
 - Only the cropped charging-slot image is uploaded. The full CCTV frame stays on the camera's own recording; `relay.crop=full` is a controlled-test exception.
 - Cloud Vision and DeepSeek credentials live only in Script Properties. The `Config` tab holds non-secret tunables; plates and car descriptions stay in the Sheet. Never commit or paste any of them.
 - Snapshot, config, and cleanup requests use HMAC-SHA256 with a ±10-minute timestamp window; snapshot ingest also enforces body/image limits, JPEG magic, and idempotency.

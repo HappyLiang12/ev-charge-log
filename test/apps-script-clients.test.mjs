@@ -62,6 +62,7 @@ const LOG_HEADER = [
   'teslaStartAt', 'teslaEndAt', 'peakKWh', 'offPeakKWh', 'teslaKey', 'source',
   'evidenceUrl', 'suggestedCar', 'suggestionConfidence', 'suggestionPlate',
   'suggestionStatus', 'identifiedAt', 'suggestionEngine', 'suggestionSnapshotId',
+  'archivedAt',
 ];
 const RATES_HEADER = [
   'month', 'basicOffPeak', 'basicPeak', 'fuelAdjustment', 'rebate',
@@ -74,6 +75,7 @@ function logRow(overrides = {}) {
     teslaStartAt: '', teslaEndAt: '', peakKWh: '', offPeakKWh: '', teslaKey: '', source: 'manual',
     evidenceUrl: '', suggestedCar: '', suggestionConfidence: '', suggestionPlate: '',
     suggestionStatus: '', identifiedAt: '', suggestionEngine: '', suggestionSnapshotId: '',
+    archivedAt: '',
     ...overrides,
   };
   return LOG_HEADER.map((column) => row[column]);
