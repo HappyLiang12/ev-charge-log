@@ -84,6 +84,32 @@ These mutate shared state and require explicit user approval before running:
 
 When authorized, verify the actual result afterward: API response, Sheet row, Drive artifact, and UI state as applicable. Do not use a failed response as evidence that nothing was written; re-read the state first.
 
+## Apps Script deployment
+
+Deployment is separate from saving code and from merging the frontend PR. Saving Apps Script code does not update the deployed web app.
+
+Before deploying:
+
+1. Pull `main` and run the required tests.
+2. Compare the live project file list with `apps-script/*.gs`: `Code.gs`, `Logic.gs`, `Rates.gs`, `SheetRepo.gs`, `Tesla.gs`, `Vision.gs`. The live project currently uses `Rate.gs`; do not assume file names, contents, or topology match the repo.
+3. Confirm every global called by the changed code exists in the live project. In particular, `plateIdentify_` and `vlmIdentify_` live in `Vision.gs`.
+4. If the live project lacks `Vision.gs`, add it before deploying `Code.gs`. Never replace `Code.gs` with the repo copy while the live file contains extra inline functions that are not available in another live file.
+5. A live `Code.gs` size or content mismatch is a stop signal. Reconcile the extra code before overwriting.
+6. Save, then use Deploy -> Manage deployments -> Edit the active deployment -> Version: New version. Keep the same deployment URL.
+
+Apps Script does not fail deployment when a global function is missing; it fails only when that code path runs. A deploy can therefore look healthy while `liveClaim` or `identify` is broken.
+
+After deploying:
+
+- Verify the new version number and that the deployment URL is unchanged.
+- Read `?owner=1`, `?car=<id>`, `?status=1`, `?latest=1` with a cache-buster, and `?latestImage=1`.
+- POST `liveClaim` while the charger is charging and inspect the response body. `{ ok: false, ... }` is a failure even when the UI looks connected.
+- Run `identify` where authorized.
+- Run `archiveOldUnassignedSessions(days)` idempotently where authorized.
+- Reload the owner and family UI, then check console errors, live card, snapshot panel, and claim hint.
+
+If any post-deploy path was not exercised, mark it NOT RUN with the reason.
+
 ## Adding a reference photo
 
 Official helpers live in `apps-script/Code.gs`:
@@ -122,6 +148,7 @@ Verification after adding a reference:
 - `?latest=1` must not return `driveUrl` or `driveFileId`; family clients receive only id, capture time, dimensions, and crop.
 - The Sheet is link-shared by owner choice; it contains plates, feedback, and private evidence links.
 - Saving Apps Script code does not deploy a new version.
+- The live Apps Script project can drift from the repo. A missing `Vision.gs` or an inline copy of its functions in `Code.gs` does not fail deployment; it fails at runtime when `liveClaim` or `identify` runs.
 - A temporary helper used in the Apps Script editor must be deleted and verified absent before finishing.
 - Old unassigned records and camera coverage are separate concepts; a record can be old but still have snapshot coverage, or recent but outside camera history.
 
