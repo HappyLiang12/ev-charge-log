@@ -477,7 +477,14 @@ function syncApply_(sessions, nowIso) {
           source: 'tesla+live',
         });
         if (liveFilled) {
-          enqueueEndNotification_(liveFilled);
+          // The Log row already carries the Tesla key, so a notification failure
+          // must not abort the sync: a throw here would leave the session
+          // unmatched and skip its end notification on every later sync.
+          try {
+            enqueueEndNotification_(liveFilled);
+          } catch (notificationError) {
+            cleanupWarn_('end notification enqueue failed for ' + liveFilled.id + ': ' + String((notificationError && notificationError.message) || notificationError));
+          }
           knownKeys[session.teslaKey] = true;
           var liveIndex = liveRows.indexOf(liveClaim);
           if (liveIndex >= 0) liveRows.splice(liveIndex, 1);

@@ -329,6 +329,74 @@ test('sync enqueues an end notification for a live claim with a start notificati
   assert.equal(end.cost, 14.19);
 });
 
+test('notificationCost_ charges peak energy at the peak rate', () => {
+  const env = createAppsScriptEnv({
+    props: { SHEET_ID: 'fake-sheet' },
+    sheets: {
+      Rates: [
+        ['month', 'basicOffPeak', 'basicPeak', 'fuelAdjustment', 'rebate', 'peakStart', 'peakEnd'],
+        ['2026-12', 94.5, 137.5, 47.4, 0, '16:00', '23:00'],
+      ],
+    },
+  });
+  const cost = env.call('notificationCost_', {
+    id: 'rec-3', car: 'vigo', startAt: '2026-12-01T02:00:00.000Z',
+    teslaStartAt: '2026-12-01T02:00:00.000Z', kWh: 20, peakKWh: 4, offPeakKWh: 16,
+  }, env.call('readRates_'));
+  // off-peak 16 x 141.9 = 2270.4, peak 4 x 184.9 = 739.6 -> HK$30.10.
+  // An off-peak-only formula would return 22.70, so the peak term is load-bearing.
+  assert.equal(Math.round(cost * 100) / 100, 30.1);
+});
+
+test('sync still records the live claim when end notification enqueue throws', () => {
+  const env = createAppsScriptEnv({
+    props: { SHEET_ID: 'fake-sheet' },
+    sheets: {
+      Log: [
+        ['id', 'startAt', '日期', '時間', 'car', 'kWh', 'durationSec', 'teslaKey', 'source'],
+        ['live-9', '2026-12-01T02:30:00.000Z', '2026-12-01', '10:30', 'vigo', '', '', '', 'live'],
+      ],
+      Cars: [['id', 'name', 'active', 'createdAt'], ['vigo', 'Vigo', 'TRUE', '']],
+      Rates: [
+        ['month', 'basicOffPeak', 'basicPeak', 'fuelAdjustment', 'rebate', 'peakStart', 'peakEnd'],
+        ['2026-12', 94.5, 137.5, 47.4, 0, '16:00', '23:00'],
+      ],
+      Notifications: [
+        ['id', 'eventKey', 'type', 'recordId', 'car', 'carName', 'startAt', 'kWh', 'cost', 'status', 'attempts'],
+        ['n-1', 'live-9:start', 'start', 'live-9', 'vigo', 'Vigo', '2026-12-01T02:30:00.000Z', '', '', 'pending', 0],
+      ],
+      Snapshots: [['id', 'capturedAt', 'driveFileId']],
+    },
+  });
+  env.context.enqueueEndNotification_ = () => {
+    throw new Error('notifications sheet unavailable');
+  };
+  const result = plain(env.call('syncApply_', [{
+    startAt: '2026-12-01T02:00:00.000Z',
+    endAt: '2026-12-01T04:00:00.000Z',
+    kWh: 10,
+    durationSec: 7200,
+    teslaKey: 'k-live',
+  }], '2026-12-05T00:00:00.000Z'));
+  // The Tesla sync must finish: the filled record still carries its Tesla key,
+  // so a later sync skips it instead of trying and failing to notify forever.
+  assert.equal(result.matched, 1);
+  const records = plain(env.call('readLog_'));
+  assert.equal(records.length, 1);
+  assert.equal(records[0].id, 'live-9');
+  assert.equal(records[0].source, 'tesla+live');
+  assert.equal(records[0].teslaKey, 'k-live');
+  assert.equal(env.props.SYNC_CURSOR, '2026-12-05T00:00:00.000Z');
+  // The enqueue was attempted and failed, so no end row exists.
+  const notifications = plain(env.call('readNotifications_'));
+  assert.equal(notifications.length, 1);
+  assert.equal(notifications[0].eventKey, 'live-9:start');
+  // One concise warning, no credentials or sheet identifiers.
+  assert.equal(env.warnings.length, 1);
+  assert.match(env.warnings[0], /end notification/);
+  assert.doesNotMatch(env.warnings[0], /fake-sheet/);
+});
+
 test('sync does not enqueue an end notification for a session assigned after completion', () => {
   const env = createAppsScriptEnv({
     props: { SHEET_ID: 'fake-sheet' },
