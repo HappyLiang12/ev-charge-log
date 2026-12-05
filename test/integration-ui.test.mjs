@@ -389,9 +389,10 @@ test('family UI: unassigned list only shows the last 30 days', { timeout: 20000 
   const harness = await createHarness({ sheets });
   const ui = await loadUi({ apiUrl: harness.apiUrl, query: '?car=model3' });
   try {
-    await waitFor(() => /11 月/.test(ui.document.getElementById('familyUnassigned').textContent), 12000);
+    const recentDate = new Date(Date.parse(recentIso) + 8 * 3600000);
+    const recentMonth = `2026 年 ${recentDate.getUTCMonth() + 1} 月`;
+    await waitFor(() => ui.document.getElementById('familyUnassigned').textContent.includes(recentMonth), 12000);
     const text = ui.document.getElementById('familyUnassigned').textContent;
-    assert.doesNotMatch(text, /9 月/);
     assert.doesNotMatch(text, /u-old/);
   } finally {
     ui.close();
@@ -884,6 +885,8 @@ test('owner UI: older unassigned sessions are grouped by month and day and colla
     const months = ui.document.querySelectorAll('#ownerPending .unassigned-month');
     assert.equal(months.length, 2);
     assert.equal(months[0].querySelector('details').open, false);
+    // The summary carries a live count, so keep only the month label itself.
+    const firstMonthLabel = months[0].querySelector('summary').textContent.replace(/（\d+）$/, '');
     months[0].querySelector('details').open = true;
     const days = months[0].querySelectorAll('.unassigned-day');
     assert.equal(days.length, 2);
@@ -896,7 +899,8 @@ test('owner UI: older unassigned sessions are grouped by month and day and colla
     days[0].querySelectorAll('.owner-row-actions button')[0].click();
     await waitFor(() => harness.env.call('readLog_').some((record) => record.car === 'leaf'));
     const reopenedMonth = Array.from(ui.document.querySelectorAll('#ownerPending .unassigned-month'))
-      .find((month) => month.textContent.includes('2026-11'));
+      .find((month) => month.querySelector('summary').textContent.startsWith(firstMonthLabel));
+    assert.ok(reopenedMonth, `month ${firstMonthLabel} should still be listed`);
     assert.equal(reopenedMonth.querySelector('details').open, true);
   } finally {
     ui.close();
