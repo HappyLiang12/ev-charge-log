@@ -1,6 +1,4 @@
 import {
-  formatHkDate,
-  formatHkTime,
   parseChargerStatus,
   parseFamilyPayload,
   parseOwnerPayload,
@@ -79,16 +77,6 @@ export async function liveClaim(apiUrl, car, fetchImpl = fetch) {
 
 export async function fetchChargerStatus(apiUrl, fetchImpl = fetch) {
   return parseChargerStatus(await apiGet(apiUrl, { status: '1' }, fetchImpl));
-}
-
-export async function postRecord(apiUrl, record, car, fetchImpl = fetch) {
-  return apiPost(apiUrl, {
-    id: record.id,
-    car,
-    startAt: record.startAt,
-    date: formatHkDate(record.startAt),
-    time: formatHkTime(record.startAt),
-  }, fetchImpl);
 }
 
 export async function deleteRecord(apiUrl, id, auth, fetchImpl = fetch) {
