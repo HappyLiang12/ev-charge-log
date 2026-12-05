@@ -1,6 +1,6 @@
 # EV Charge Log
 
-Per-car EV charging log with on-demand Tesla Wall Connector sync and CLP peak/off-peak cost estimates. A static app on GitHub Pages; a Google Apps Script Web App owns the Sheet, Tesla OAuth, CLP rate fetch, private snapshot storage, and optional plate/VLM car suggestions.
+Per-car EV charging log with on-demand Tesla Wall Connector sync and CLP peak/off-peak cost estimates. A static app on GitHub Pages; a Google Apps Script Web App owns the Sheet, Tesla OAuth, CLP rate fetch, private snapshot storage, automatic start identification (DeepSeek VLM), and a durable notification outbox.
 
 This repository is the application code. The deployed instance is for private family use; there is no public demo deployment. Replace `<your-user>` below with your own GitHub Pages account.
 
@@ -12,41 +12,42 @@ Deployment order: cut over the Apps Script backend before publishing the static 
 
 ![Owner view](docs/screenshot-owner.png)
 
-Both screenshots are real WKWebView captures of the family and owner views at a 390x844 viewport (2x), showing the live charging card. The family start button is disabled while a manual start is pending.
+Both screenshots are real WKWebView captures of the family and owner views at a 390x844 viewport (2x), showing the live charging card. They predate the Phase 1 removal of the family start button; the current family view has no start button and shows the live-claim status in a hint instead.
 
 ## How it works
 
 - Each car has its own family URL: `https://<your-user>.github.io/ev-charge-log/?car=<car-id>`.
-- A family member taps one button when charging starts. The start time is stored in the shared Google Sheet. A pending start disables the button until it is matched or deleted.
-- The owner opens the owner URL (`?owner`), presses `同步紀錄`, and the Apps Script matches Tesla Wall Connector sessions to the manual start times.
-- If a driver forgot to press start, the family view lists unassigned Tesla sessions and lets that driver claim the matching one. The owner can also assign unassigned sessions. Each car gets an estimated cost from the CLP EV residential time-of-use tariff.
+- When the Wall Connector starts charging, a one-minute trigger (`startWatchTick`) reads the latest CCTV crop, identifies the car with the DeepSeek VLM against `CarPhotos`, and writes one `source=live` claim plus a `Notifications` start row. No button press is needed, and a failed identification writes nothing.
+- The owner opens the owner URL (`?owner`), presses `同步紀錄`, and the Apps Script fills live claims and matches historical manual rows to Tesla Wall Connector sessions.
+- If the automatic claim failed, the family view lists unassigned Tesla sessions and lets that driver claim the matching one. The owner can also assign unassigned sessions. Each car gets an estimated cost from the CLP EV residential time-of-use tariff.
 - A Raspberry Pi relay crops the charging slot from the Tapo CCTV stream and uploads only that crop every 5 minutes. The owner view shows the crop and a plate/vision suggestion; every record row carries a small snapshot thumbnail, and tapping it opens the photo with a revote action. Family links can view the same photos through the Apps Script proxy.
 - Capture settings live in the Sheet's `Config` tab. The Pi pulls them every cycle, so interval, crop, quality, queue cap, and cleanup cadence are tuned remotely without SSH or a restart.
+- The `Notifications` tab is a durable outbox: `start` rows when a live claim is created, and `end` rows with kWh/cost when that claim is completed. Phase 1 has no WhatsApp sender; the Pi bot and `waBot.enabled` belong to Phase 2 and are not implemented.
 - The family view never receives Tesla credentials. The owner view has no key or login; its URL is a mode flag.
 
 ## Features
 
-- One-tap start recording with a per-car URL; no login and no car picker. While a manual start is pending, the start button is disabled and a QR auto-start does not create a second record. It re-enables after the session is matched or the pending record is deleted.
+- Automatic start claim with no button: while the charger is charging, `startWatchTick` makes one identification attempt per charging episode. A match must be evidence-backed (DeepSeek VLM with reference photos, above `vision.minConfidence`, and past the feedback precision gate); a text-only match, provider error, low confidence, or missing snapshot creates no claim and no notification. The failure is silent and the session stays claimable after completion. `vision.engine=off` disables start identification entirely.
 - Owner on-demand Tesla sync plus a 30-minute scheduled background sync. The family page loads data without a background sync and exposes a small `更新` action that runs the same import and identification on demand; the scheduled trigger still covers the background.
-- Manual starts are matched to Tesla sessions within `MATCH_WINDOW_MINUTES` (default 30 minutes).
+- Live claims are matched to a completed Tesla session by time containment (the claim start falls inside the session). Historical `source=manual` rows are still matched within `MATCH_WINDOW_MINUTES` (default 30 minutes).
 - Unmatched Tesla sessions appear as `unassigned` for the family or owner to assign.
 - The family view shows unassigned Tesla sessions with a `認領` button, so a forgotten start can be recovered without entering a time. The latest 24 hours stay open; older sessions are grouped by month, then by day, and collapsed.
 - Peak/off-peak split is estimated by session duration; Tesla does not expose a per-minute power curve.
 - Recent records with start and end times, kWh, estimated cost, and real delete. Deleting a Tesla-linked record releases it back to `unassigned` for another car to claim. The end date is included when a session crosses midnight.
 - kWh and estimated cost per car for a selectable period; peak/off-peak split; CLP rate month and fallback warning. The period selector includes `全部月份`, calendar months, and every saved bill period. With at least one bill, the latest bill period is selected by default so the summary lines up with the bill.
-- Owner period totals, one `待配對` list that combines manual starts and unassigned charger sessions, rate cards (latest month first; older months collapsed), and copyable family links. Unassigned sessions keep the latest 24 hours open and collapse older months and days. Archived unassigned sessions stay in the Sheet for audit but are excluded from the owner payload and pending list.
+- Owner period totals, one `待配對` list that combines pending live claims and unassigned charger sessions, rate cards (latest month first; older months collapsed), and copyable family links. Unassigned sessions keep the latest 24 hours open and collapse older months and days. Archived unassigned sessions stay in the Sheet for audit but are excluded from the owner payload and pending list.
 - UI times use 12-hour AM/PM; unassigned rows show both start and end times. CSV keeps 24-hour times.
 - Month and day groups remember their open state after a claim or assign, so several sessions can be handled without reopening the groups.
 - The family view shows the period summary first, published bill shares, unassigned sessions from the last 30 days, recent records, the same rate cards as the owner view, and export. Older unassigned sessions stay owner-only. Archived unassigned sessions are excluded from the family payload. Only published bills are visible; the family summary defaults to the latest published bill period.
-- Owner QR code per car: scanning it opens `?car=<id>&start=1` and records the start automatically, so no start button press is needed. The owner can download the QR and stick it next to the charger or car.
-- Live charging card whenever the Wall Connector reports charging, even without a manual start: state, power, and the last sample time come from Tesla. The card does not show an estimated kWh/cost; the completed Tesla session provides the numbers. While the charger is charging without a start, the family start button is disabled (`充電樁充電中…`) because a late start cannot merge with the session, and the completed session appears after the next sync. Status responses are cached for four minutes, so several open views share one Tesla call per window.
+- Owner QR code per car: it encodes the plain family link `?car=<id>` and opens the same page; it does not create or start a record. The owner can download the QR and stick it next to the charger or car.
+- Live charging card whenever the Wall Connector reports charging, even without a live claim: state, power, and the last sample time come from Tesla. The card does not show an estimated kWh/cost; the completed Tesla session provides the numbers. While charging, the family page makes one `liveClaim` fallback attempt on load; `startWatchTick` owns start notifications, so a fallback claim never writes a start row. Status responses are cached for four minutes, so several open views share one Tesla call per window.
 - CSV export for family and owner, with UTF-8 BOM, CRLF, and RFC 4180 escaping.
 - Owner bill reconciliation: upload a CLP PDF, extract the bill in the browser, store the numbers in the `Bills` tab, and split the bill across cars by logged kWh share. Saving a bill with peak/off-peak also learns a per-car `peakFactor` from all usable bills, so later peak/off-peak estimates track the meter's actual split.
 - Bill shares are gated: a bill stays unpublished (and invisible to family links) until the owner presses `發布分攤`. Publishing is blocked while any `unassigned` session starts inside the bill period, and the server re-checks the same rule. Saving or changing a bill clears `publishedAt`, so it must be published again. If a new unassigned session later lands in a published period, family links hide that bill again until it is resolved and republished.
-- Offline-friendly family queue; pending starts retry automatically.
+- Durable start/end notification outbox in the `Notifications` tab: one row per event, idempotent by `eventKey`, with `pending`/`sent`/`failed` status and delivery attempts. Phase 1 writes the rows but has no sender to read them.
 - Private CCTV evidence: the Pi uploads only a cropped charging-slot JPEG, stored in a private Drive folder and attached to new unassigned sessions. The owner view shows the crop, engine (`車牌`/`視覺`), confidence, and adopt/manual/ignore/reassign controls. Family links see the same record photos but not the Drive link or engine internals, and can reassign a record from its photo.
 - Live snapshot: owner and family views load the newest `Snapshots` row and refresh it every 60 seconds while the tab is visible. The Pi still captures every 5 minutes, and the image loads as base64 through the Apps Script `?latestImage=1` proxy, so no Google Drive session is needed. Record thumbnails use the same no-login approach through `?recordImage=<recordId>`.
-- Plate OCR first (Cloud Vision), then an optional DeepSeek vision VLM. A unique plate match or a VLM match made against reference photos (`CarPhotos`) assigns the session automatically; a text-only VLM match stays a suggestion. An owner correction records Feedback and updates the plate map, and low-precision VLM combinations are suppressed.
+- Plate OCR first (Cloud Vision), then an optional DeepSeek vision VLM. A unique plate match or a VLM match made against reference photos (`CarPhotos`) assigns the session automatically; a text-only VLM match stays a suggestion. An owner correction records Feedback and updates the plate map, and low-precision VLM combinations are suppressed. `startWatchTick` is the exception: it never runs plate OCR because the charging-slot crop does not reliably contain a plate, and it accepts only a reference-photo VLM match.
 - Ignoring a non-household session asks for confirmation, records `guest` feedback, and persists its Tesla key in the `Ignored` tab, so a later sync does not re-import it.
 - Snapshot retention is 30 days by default. The Pi triggers a signed, hourly, batched cleanup; no ScriptApp trigger is installed.
 - Mobile-first layout for a 390x844 viewport.
@@ -81,13 +82,14 @@ The `Config` tab (`key`, `value`, `updatedAt`, `notes`) is the single source of 
 | `snapshot.retentionDays` | Apps Script | `30` | 1–365 | Drive files and `Snapshots` rows older than this are deleted |
 | `snapshot.windowMinutes` | Apps Script | `10` | 1–60 | Snapshot search window around a session |
 | `snapshot.candidateCount` | Apps Script | `3` | 1–5 | Max snapshots inspected per identification |
-| `manual.pendingMaxAgeHours` | Apps Script | `24` | 6–72 | Pending manual starts older than this are pruned on the next start or sync |
-| `vision.engine` | Apps Script | `plate` | `off`, `plate`, `plate+vlm` | Identification pipeline |
+| `manual.pendingMaxAgeHours` | Apps Script | `24` | 6–72 | Pending live claims older than this are pruned on the next claim or sync |
+| `vision.engine` | Apps Script | `plate` | `off`, `plate`, `plate+vlm` | Identification pipeline; `off` disables all identification, including `startWatchTick`; `startWatchTick` never runs plate OCR and any other value drives the VLM directly |
 | `vision.minConfidence` | Apps Script | `0.8` | 0.5–0.99 | Minimum VLM confidence for a suggestion |
 | `vision.maxPerSync` | Apps Script | `5` | 0–20 | Max sessions identified per owner sync |
 | `vision.vlmModel` | Apps Script | empty | provider model id | Required for the VLM; empty fails the VLM stage |
 | `policy.minSamples` | Apps Script | `5` | 1–50 | Feedback samples before a precision gate applies |
 | `policy.minPrecision` | Apps Script | `0.9` | 0.5–0.99 | VLM suggestions below this precision are suppressed |
+| `waBot.enabled` | Apps Script (`outbox`) | `false` | true/false | Phase 2 kill switch, read by `outbox`; there is no sender in Phase 1, so it has no effect yet |
 
 At the start of every cycle the Pi sends a signed `relayConfig` request. On success it caches the validated response at `/var/lib/ev-relay/config.json` and applies it from the next capture. On failure it uses the cache, then the `relay.env` bootstrap values; capture and cleanup keep running. `relay.enabled=false` skips capture/upload but keeps polling and cleanup. The config response contains no secrets, Sheet IDs, plates, or credentials.
 
@@ -110,12 +112,13 @@ Secrets live only in Apps Script Script Properties; non-secret tunables live in 
 - Ignore is only for unassigned sessions and asks for confirmation first, because it deletes the Log row and cannot be undone from the UI. It appends `guest` feedback, deletes the Log row from billing, and stores the Tesla session key in `Ignored` (`teslaKey`, `createdAt`, `actor`). Sync treats persisted keys as already seen, so the ignored session is not re-imported.
 - Reassign is owner-only and only for assigned records. It updates the Log car, recomputes the peak/off-peak split with the new car's `peakFactor`, and records Feedback comparing the original suggestion with the chosen car. A wrong family claim is corrected the same way.
 
-### Manual starts
+### Live claims and historical manual starts
 
-- A start is accepted only when `startAt` is at most 24 hours old and no more than 5 minutes in the future; the family offline queue retries the same id, so a delayed upload still works.
-- A second start for the same car within 30 minutes returns the existing pending record instead of creating a duplicate.
-- Pending manual starts (`source=manual`, empty kWh, no Tesla key) expire after `manual.pendingMaxAgeHours` (default 24, range 6–72). They are pruned when that car's next start is recorded and, after the session merge phase, on every sync; a session inside the pending window still fills the row before pruning.
-- The owner view has a `取消開始` button on pending rows. An unassigned leftover manual row can also be deleted or ignored; neither path writes Feedback.
+- Automatic start claims are `source=live` rows with a start time, the matched snapshot's `evidenceUrl`, and empty kWh until sync fills them. The family page's `liveClaim` fallback can also create one while charging, but never writes a notification.
+- A second claim for the same car is not created while a pending live claim exists; the server returns the existing row.
+- Pending live claims (empty kWh, no Tesla key) expire after `manual.pendingMaxAgeHours` (default 24, range 6–72) and are pruned on the next claim or sync; a session that contains the claim still fills the row before pruning.
+- Historical `source=manual` rows are preserved. A pending one still matches a Tesla session within `MATCH_WINDOW_MINUTES` (default 30 minutes) on sync, and the owner can delete or ignore an unmatched leftover; neither path writes Feedback.
+- The family start button, the `append` action, and the QR `start=1` behavior were removed. An old link with `start=1` loads the family page but creates no record.
 
 ### Scheduled sync
 
@@ -123,11 +126,27 @@ Secrets live only in Apps Script Script Properties; non-secret tunables live in 
 
 ### Live claim and family snapshot
 
-When a family page opens while the charger is charging, it calls `liveClaim` once per page load. The server returns an existing claim first, dedupes per snapshot, checks that the charger is charging, and only then runs plate OCR and the reference-photo VLM against the latest crop. A match for that car writes a `source=live` row (visible as a pending record); a match for another car, an unknown verdict, low confidence, or the policy gate leaves no row. When the Tesla session completes, sync matches a claim by time containment (claim time inside the session) and fills it (`source=tesla+live`), which is the same end state as a manual start plus merge without the late-start window problem. Claims expire with `manual.pendingMaxAgeHours`.
+When a family page opens while the charger is charging, it calls `liveClaim` once per page load. The server returns an existing claim first, dedupes per snapshot, checks that the charger is charging, and only then runs plate OCR and the reference-photo VLM against the latest crop. A match for that car writes a `source=live` row (visible as a pending record); a match for another car, an unknown verdict, low confidence, or the policy gate leaves no row. When the Tesla session completes, sync matches a claim by time containment (claim time inside the session) and fills it (`source=tesla+live`), which is the same end state as an automatic start claim without relying on the trigger. Claims expire with `manual.pendingMaxAgeHours`. A `liveClaim` never writes a start notification; only `startWatchTick` does.
 
 Family links show the live crop through `?latestImage=1` (base64 JPEG served by Apps Script); the page fetches the bytes only when the snapshot id changes, so no Google Drive session is needed on family devices. Record thumbnails use `?recordImage=<recordId>`, which resolves the snapshot used for identification (or the nearest capture inside `snapshot.windowMinutes`) and returns a 480 px base64 JPEG through a server-side Drive thumbnail link, cached for six hours. The per-record resolution is cached for one hour (including records with no snapshot), and payloads expose a `snapshotCoverage` window (cached five minutes); the page only requests a photo when the record start falls inside that coverage, so old records outside the camera history do not trigger requests that can never return an image.
 
 Tapping a record photo opens a preview with the row's action: family members can claim an unassigned session, reassign their own record to another active car (feedback is recorded with `actor=family`, so the plate map is never tuned), or release it back to unassigned; the owner gets the same picker plus the existing assign/reassign controls.
+
+### Automatic start watch and notification outbox
+
+`installStartWatch()` installs one time-driven trigger that runs `startWatchTick` every minute; `removeStartWatch()` removes it. The trigger is a poller, not an event listener, and `startWatchTick` is internal Apps Script: it has no public endpoint and no HMAC surface.
+
+- The trigger fires every minute, but each tick first checks the adaptive plan. In a `highHours` hour it calls the charger status at most once a minute; in other hours at most once every `lowMinutes` (15). The four-minute Tesla status cache means even a minute-by-minute tick makes at most one Tesla request per cache window.
+- `startWatchPlan_` counts non-legacy `Log` starts in the last 90 days by Asia/Hong_Kong hour. With at least 20 starts it keeps the hours at or above `max(3, total / 24 * 1.5)`, sorted by count, capped at six; with a smaller sample it uses `09, 21, 22, 23`. The plan is stored as JSON in the `START_WATCH_PLAN` Script Property with `version`, `updatedAt`, `sampleStarts`, `highHours`, `highMinutes: 1`, and `lowMinutes: 15`, and is recomputed when missing or older than 24 hours, and by `installStartWatch()`.
+- `START_WATCH_LAST_CHECK_AT` records the last status call, `START_WATCH_EPISODE` marks the current charging episode, and `START_WATCH_ATTEMPTED` limits identification to one attempt per episode. The episode flags reset only when a status read shows the charger idle; an unavailable status does not reset them.
+- When charging and not yet attempted, the tick reads the latest snapshot, calls the DeepSeek VLM with the active cars and `CarPhotos`, and accepts only a match that used reference photos, meets `vision.minConfidence`, and passes the `(engine, car, lighting)` precision gate. An accepted match writes one `source=live` claim with `evidenceUrl` and one `Notifications` start row under the script lock. Anything else writes nothing and leaves the episode attempted.
+- `vision.engine=off` disables start identification (and sync identification) with no provider call. Any other value drives the VLM directly; `startWatchTick` never runs plate OCR.
+- End rows are written by sync after a live claim is filled (`source=tesla+live`), and only when that record already has a `start` row. A session claimed or assigned after completion writes no end row. The end row carries kWh and the estimated cost from the rates for the session month. A notification failure does not abort the sync.
+- A missing snapshot, unknown verdict, provider error, or policy block is silent: no claim, no notification, and the session remains claimable in the app. The tick is bounded by the status cache, so a start can take about 4–5 minutes to detect; an off-peak check can be up to 15 minutes later.
+
+The `Notifications` tab is the durable outbox. `outbox` and `ackNotification` are the Pi-only, HMAC-signed actions over `RELAY_HMAC_SECRET`; the canonical strings are `outbox\n<at>` and `ackNotification\n<id>\n<status>\n<at>\n<error>`, with the existing ±10-minute window. `outbox` returns `waBot.enabled` and the pending rows in sheet order; `ackNotification` marks a row `sent` or records a failure, keeps it `pending` until `attempts` reaches 3, then marks it `failed`. Neither action is a family API.
+
+Phase 1 ships no sender. `waBot.enabled` defaults to `false`, is read only by `outbox`, and has no effect until the Phase 2 Pi Baileys bot exists. Do not enable it or start Phase 2 until the owner accepts the Phase 1 live verification described in `AGENTS.md`.
 
 ### Retention and cleanup
 
@@ -137,15 +156,15 @@ Tapping a record photo opens a preview with the row's action: family members can
 
 ## Data model
 
-The Google Sheet has up to nine tabs: `Log`, `Cars`, `Rates`, `Bills`, `Snapshots`, `Plates`, `Feedback`, `Ignored`, and `Config`. The script creates missing tabs on first use and appends missing `Log` columns to the right; existing rows are never moved or deleted.
+The Google Sheet has up to eleven tabs: `Log`, `Cars`, `Rates`, `Bills`, `Snapshots`, `CarPhotos`, `Plates`, `Feedback`, `Ignored`, `Notifications`, and `Config`. The script creates missing tabs on first use and appends missing `Log` columns to the right; existing rows are never moved or deleted.
 
-Every script-written tab (`Snapshots`, `Feedback`, `Ignored`, `Rates`, `Bills`, `Cars`, `CarPhotos`, `Plates`) carries a `本地時間（HKT）` column with the row's primary timestamp in Hong Kong time (`YYYY-MM-DD HH:MM:SS`). The ISO columns stay UTC with a `Z` suffix. `Log` already exposes Hong Kong time through its `日期` and `時間` columns. Run `backfillLocalTimeStamps()` once after upgrading to fill existing rows; new rows are stamped on write.
+Every script-written tab (`Snapshots`, `Feedback`, `Ignored`, `Rates`, `Bills`, `Cars`, `CarPhotos`, `Plates`, `Notifications`) carries a `本地時間（HKT）` column with the row's primary timestamp in Hong Kong time (`YYYY-MM-DD HH:MM:SS`). The ISO columns stay UTC with a `Z` suffix. `Log` already exposes Hong Kong time through its `日期` and `時間` columns. Run `backfillLocalTimeStamps()` once after upgrading to fill existing rows; new rows are stamped on write.
 
 ### `Log`
 
 `id`, `startAt`, `日期`, `時間`, `car`, `kWh`, `durationSec`, `teslaStartAt`, `teslaEndAt`, `peakKWh`, `offPeakKWh`, `teslaKey`, `source`, `evidenceUrl`, `suggestedCar`, `suggestionConfidence`, `suggestionPlate`, `suggestionStatus`, `identifiedAt`, `suggestionEngine`, `suggestionSnapshotId`, `archivedAt`.
 
-- `source`: `manual`, `tesla`, `tesla+manual`, or `legacy`.
+- `source`: `live`, `tesla+live`, `tesla`, `manual`, `tesla+manual`, or `legacy`. New automatic claims are `live`; `manual` appears only on historical rows.
 - Old rows without `car` are `legacy`; they are preserved and excluded from billing CSV.
 - Tesla session keys are `<din or target_id>:<start-seconds>`.
 - Date-formatted `startAt`/Tesla cells are normalized to ISO; `日期` and `時間` are derived from `startAt` in Asia/Hong_Kong.
@@ -211,6 +230,16 @@ Every script-written tab (`Snapshots`, `Feedback`, `Ignored`, `Rates`, `Bills`, 
 - Written when the owner ignores an unassigned session. The Log row is removed from billing and the Tesla key is retained here, so a later sync does not re-import that session.
 - This tab is created on first use; it is read by sync and the ignore action.
 
+### `Notifications`
+
+`id`, `eventKey`, `type`, `recordId`, `car`, `carName`, `startAt`, `kWh`, `cost`, `status`, `attempts`, `lastError`, `createdAt`, `sentAt`.
+
+- One row per notification event. `eventKey` is `<recordId>:start` or `<recordId>:end` and is unique, so enqueue is idempotent.
+- `type` is `start` or `end`. `startAt` is the claim or session start in ISO UTC; `kWh` and `cost` are written for `end` rows only.
+- `status` is `pending`, `sent`, or `failed`; `attempts` counts delivery attempts and `lastError` keeps the last error truncated to 200 characters. A `skipped` value is reserved for the Phase 2 sender and is not written in Phase 1.
+- A start row is written only after a live claim exists; an end row only when the record already has a start row.
+- Phase 1 writes these rows from `startWatchTick` and sync, and reads them through the signed `outbox`/`ackNotification` actions. Family and owner payloads never include notification rows.
+
 ### `Config`
 
 `key`, `value`, `updatedAt`, `notes`.
@@ -251,12 +280,13 @@ car amount     = car kWh * effective rate
 
 1. Open the existing Google Sheet. The Sheet is currently link-shared by the owner's choice; anyone with the link can read the log and the new plates/feedback/evidence-link tabs. Set General access to Restricted if you want it private. The family view never links to it.
 2. Open Extensions -> Apps Script.
-3. Replace `Code.gs` and create `Logic.gs`, `SheetRepo.gs`, `Tesla.gs`, `Rates.gs`, and `Vision.gs` from [`apps-script/`](apps-script/). `Vision.gs` is new in v26 (plate OCR and the optional VLM). Other tabs (`Bills`, `Snapshots`, `Plates`, `CarPhotos`, `Feedback`, `Ignored`, `Config`) are created on first use or by `setup()`.
+3. Replace `Code.gs` and create `Logic.gs`, `SheetRepo.gs`, `Tesla.gs`, `Rates.gs`, `Vision.gs`, and `StartWatch.gs` from [`apps-script/`](apps-script/). `Vision.gs` is new in v26 (plate OCR and the optional VLM); `StartWatch.gs` adds the Phase 1 start watch and notification outbox. Other tabs (`Bills`, `Snapshots`, `Plates`, `CarPhotos`, `Feedback`, `Ignored`, `Notifications`, `Config`) are created on first use or by `setup()`.
 4. Do not edit the code. The Sheet ID is a Script Property; add `SHEET_ID` in the next section.
 5. Save the project.
 6. Set the Script Properties in section 2, including `SHEET_ID`.
 7. In the editor, select `setup` and Run once. It creates or verifies `Log`, `Cars`, `Rates`, and `Config`, seeds the Config defaults, and checks `SHEET_ID`. Existing rows are preserved. `readLog_` alone only creates `Log`.
 8. Deploy -> Manage deployments -> Edit -> Version: New version (v26 for the CCTV/evidence release). Execute as: Me. Who has access: Anyone. The existing deployment URL stays the same.
+9. After deploying the Phase 1 version, run `installStartWatch()` once in the editor to install the one-minute `startWatchTick` trigger and write `START_WATCH_PLAN`; `removeStartWatch()` removes it. Deployment and trigger installation require explicit owner approval and are not part of a local test run.
 
 `Code.gs` is the router: `doGet` serves status, family, and owner reads and `doPost` handles the actions. Status and Tesla telemetry fetches run outside the script lock; family/owner reads and every Sheet write hold it, because reads can migrate headers and writes are read-modify-write. Sync locks only the prepare and apply phases, not the Tesla request. This replaces the legacy fixed-position `Log` API; existing rows are migrated in place and never moved or deleted.
 
@@ -345,7 +375,7 @@ Open:
 - Family: `http://127.0.0.1:8787/?car=model3`
 - Owner: `http://127.0.0.1:8787/?owner=1`
 
-The mock server seeds one matched session, one unassigned session, and one pending manual session, and reports a live 7.2 kW charging status.
+The mock server seeds one completed matched session and one unassigned session, and reports a live 7.2 kW charging status.
 
 Node 20+ is required for the built-in test runner (verified on v20.20.2). There are no runtime dependencies and no build step; `jsdom` is a test-only devDependency installed by `npm ci`.
 
@@ -359,11 +389,11 @@ Node 20+ is required for the built-in test runner (verified on v20.20.2). There 
 
 `POST` with a `text/plain` JSON body:
 
-- `{ action: 'append', id, car, startAt, date, time }`
 - `{ action: 'delete', id, car }`
 - `{ action: 'sync' }` (all cars) or `{ action: 'sync', car }`
 - `{ action: 'assign', id, car }`
 - `{ action: 'claim', car, id }` (family-scoped unassigned claim)
+- `{ action: 'liveClaim', car }` (family; one claim attempt while charging, returns the existing claim or a verdict, and writes no notification)
 - `{ action: 'identify', id, force? }` (owner; runs plate/VLM identification without assigning)
 - `{ action: 'ignore', id }` (owner; only unassigned; records `guest` feedback and the Ignored Tesla key)
 - `{ action: 'reassign', id, car }` (owner; only assigned; recomputes the peak split)
@@ -371,42 +401,48 @@ Node 20+ is required for the built-in test runner (verified on v20.20.2). There 
 - `{ action: 'bill', bill: { periodStart, periodEnd, cutoff, units, peakKWh, offPeakKWh, energyCharge, fuelCharge, others, total, fileName } }` returns `{ ok, bill, calibration }`; saving a bill with peak/off-peak refits per-car factors and reports `{ applied, billsUsed, updatedCars, recomputed, periods }`. Saving clears `publishedAt`.
 - `{ action: 'publishBill', periodStart, periodEnd }` returns `{ ok, bill, allocation }` and sets `publishedAt`. It is rejected if the period still contains any `unassigned` session or has no assigned kWh.
 - `{ action: 'snapshot', id, capturedAt, width, height, image, signature }` and `{ action: 'relayConfig', at, signature }` and `{ action: 'cleanup', at, limit, signature }` are Pi-only, HMAC-signed with `RELAY_HMAC_SECRET`, and reject a timestamp outside ±10 minutes. `snapshot` accepts a JPEG body up to the image limit and is idempotent by id; `relayConfig` returns only the parsed `relay.*` values and `updatedAt`; `cleanup` trashes expired Drive files and deletes the `Snapshots` rows whose file was trashed or already missing, returning `{ deleted, failed }` counts (a failed trash keeps the row for the next cleanup).
+- `{ action: 'outbox', at, signature }` and `{ action: 'ackNotification', id, status, at, error, signature }` are Pi-only, HMAC-signed with `RELAY_HMAC_SECRET`, and reject a missing/invalid signature or a timestamp outside ±10 minutes. The signed strings are `outbox\n<at>` and `ackNotification\n<id>\n<status>\n<at>\n<error>`. `outbox` returns `{ enabled, notifications }` with pending rows only; `ackNotification` accepts `sent` or `failed`, keeps a failed row `pending` until `attempts` reaches 3, then marks it `failed`. Both are Phase 2 interfaces and are not family APIs.
 
 The response envelope is `{ ok: true, ... }` or `{ ok: false, error }`. Apps Script returns HTTP 200 for API errors; the client checks `ok`.
 
 ## Security
 
 - No accounts and no secrets in the frontend. The Apps Script URL and each family `?car=` URL are capabilities.
-- Each family `?car=` URL is a capability: anyone who has it can append and delete that car's records and claim unassigned Tesla sessions to that car. Share it only with that car's driver.
-- A car QR encodes the same family URL plus `start=1`; anyone who scans it can start a charge for that car. Treat the QR like the family link.
+- Each family `?car=` URL is a capability: anyone who has it can delete that car's records and claim unassigned Tesla sessions to that car. Share it only with that car's driver.
+- A car QR encodes the plain family link `?car=<id>`; it creates no record. Treat the QR like the family link.
 - The owner view is selected by `?owner` and has no key or login. Anyone who has the app URL and adds `?owner` can sync Tesla, refresh rates, assign sessions, and export. Keep the owner URL private; this is an accepted trade-off for a family-only app.
 - Tesla credentials live only in Script Properties.
 - Snapshot JPEGs are stored in a private Drive folder; nothing is published. Family payloads omit `evidenceUrl`, and `?latest=1` omits Drive IDs, so a family link never receives the Drive link. Record images are served through `?recordImage=<recordId>` without authentication, the same capability model as the rest of the API.
 - Only the cropped charging-slot image is uploaded. The full CCTV frame stays on the camera's own recording; `relay.crop=full` is a controlled-test exception.
 - Cloud Vision and DeepSeek credentials live only in Script Properties. The `Config` tab holds non-secret tunables; plates and car descriptions stay in the Sheet. Never commit or paste any of them.
 - Snapshot, config, and cleanup requests use HMAC-SHA256 with a ±10-minute timestamp window; snapshot ingest also enforces body/image limits, JPEG magic, and idempotency.
+- `outbox` and `ackNotification` use the same HMAC-SHA256 and ±10-minute window. They are Pi-only, not family APIs; family and owner payloads never include notification rows.
+- Phase 1 has no WhatsApp sender. Phase 2 is limited to one configured group JID, send-only through one wrapper, with no inbound handlers, no history sync, no other JIDs, and no chat content in logs. Baileys on the main number is a linked device: code-level send-only isolation cannot guarantee account-level metadata isolation, and a ban can affect the personal account.
 - Bill PDFs are parsed in the browser and never uploaded; only the extracted bill numbers and the file name are stored in the Sheet.
 - The Sheet is link-shared as of the current owner choice; anyone with the link can read the log. It now also holds plates, car descriptions, feedback, and private evidence links, so set General access to Restricted if you want it private. The link is not in this repository: `SHEET_ID` is a Script Property and the owner API derives the link.
 - Family actions require a valid car ID; owner actions require only the Apps Script Web App URL.
 - `index.html` uses `<meta name="referrer" content="no-referrer">`; owner external links use `rel="noreferrer"`.
-- A leaked family URL allows that car's append/delete and claims. Remove the car from the `Cars` tab to stop the old link; existing records stay in the `Log`.
+- A leaked family URL allows that car's delete and claims. Remove the car from the `Cars` tab to stop the old link; existing records stay in the `Log`.
 - A leaked Tesla secret or refresh token must be rotated. Rotate the client secret in the Tesla developer portal and replace `TESLA_CLIENT_SECRET`; revoke the app grant if a refresh token leaked.
 - If the owner URL is exposed, create a new Apps Script deployment URL and update `config.js`; every family link keeps working after the frontend redeploy.
 
 ## Known limits
 
-- Tesla cannot identify which car used the Wall Connector. Attribution is the per-car URL plus manual start.
-- If a driver forgets to press start, the session becomes `unassigned`; the family can claim it or the owner can assign it.
+- Tesla cannot identify which car used the Wall Connector. Attribution is the automatic live claim (DeepSeek VLM), a family claim, or an owner assign. A missed start is intentionally silent.
+- If the automatic claim fails or is missed, the session becomes `unassigned`; the family can claim it or the owner can assign it.
 - Peak/off-peak is estimated from session start and duration, then shifted by the car's learned `peakFactor`. It is still not measured per minute, so an irregular schedule can differ from the bill; charge cars from the bill total split by kWh share, not from the peak/off estimate.
 - The vehicle may report DC-side energy; the AC meter can differ.
 - CLP page scraping and PDF extraction are fragile. If the PDF text cannot be parsed (for example a scan or password-protected file), enter the bill fields manually; nothing is uploaded.
 - The live charging kWh/cost is an estimate from the last Wall Connector power sample; the completed Tesla session is authoritative. The card polls every 5 minutes while the page is visible (one Tesla call per poll) and interpolates every second.
 - There is no cron for Tesla sync and no ScriptApp cleanup trigger. Snapshot cleanup is triggered by the Pi every hour by default; if the Pi is offline, expired snapshots remain until it returns. There is no outside-charger support.
-- The plate may be outside the crop (for example a side-on car), and night/IR frames may be unreadable. The VLM and manual selection are required fallbacks, not optional.
-- Cloud Vision's free tier and the paid DeepSeek API can be rate-limited or unavailable in Hong Kong; plate OCR and manual selection keep working without the VLM. No automatic assignment is enabled.
+- The plate may be outside the crop (for example a side-on car), and night/IR frames may be unreadable. The VLM and manual selection are required fallbacks, not optional. `startWatchTick` does not run plate OCR, so an automatic start claim depends entirely on a reference-photo VLM match.
+- Cloud Vision's free tier and the paid DeepSeek API can be rate-limited or unavailable in Hong Kong; plate OCR and manual selection keep working without the VLM. A VLM outage suppresses new automatic start claims; existing records and manual claim/assign are unaffected.
+- Start detection is bounded by the Wall Connector status cache and the adaptive plan: a start can take about 4–5 minutes to appear, and an off-peak check is due at most every 15 minutes. A charging episode that starts and ends between checks is never auto-claimed.
+- Phase 1 has no WhatsApp sender: `Notifications` rows stay `pending`, and `waBot.enabled` has no effect. Phase 2 adds the Pi Baileys bot only after the owner accepts the Phase 1 live verification.
+- The 1-minute peak / 15-minute off-peak plan is costed at about US$8.40/month at the current Tesla data-request price and the four-minute status cache; a price change or a disabled cache changes that estimate.
 - Old `evidenceUrl` links become stale after snapshot retention; the Log row and Feedback remain.
 - If trashing a Drive file fails transiently (rate limit or service error), its `Snapshots` row is kept and retried at the next cleanup run; a file is only orphaned if it is missing permissions or the row is removed by hand. A partial failure appears in the Apps Script execution log and in the Pi log as `cleanup deleted: N failed: M` plus one `cleanup warning` line.
-- `同步紀錄` on the owner view initializes the last 30 days as unassigned sessions when there is no cursor, `SYNC_FROM`, or manual start. Family page loads run identify but do not initialize that window. Each sync is one Tesla telemetry request, not one request per session.
+- `同步紀錄` on the owner view initializes the last 30 days as unassigned sessions when there is no cursor or `SYNC_FROM`. Family page loads run identify but do not initialize that window. Each sync is one Tesla telemetry request, not one request per session.
 - CSV is a snapshot; refresh it after new records.
 - CSV content is unit-tested; the owner export button and toast were smoke-tested in WKWebView. File delivery in a normal browser is unverified until a live end-to-end run.
 
@@ -416,7 +452,7 @@ The response envelope is `{ ok: true, ... }` or `{ ok: false, error }`. Apps Scr
 npm test
 ```
 
-The suite currently has 215 tests and covers frontend logic, API payloads, Apps Script logic, Sheet migration, Sheet date-cell coercion, Tesla token/session mapping, CLP parsers, rate validation, duplicate-rate handling, bill PDF parsing (including the inferred cutoff), bill storage/allocation, bill-period filtering, publish gating, per-car peak-factor calibration, owner actions, family claims, QR auto-start URLs, duplicate-start refusal, delete-release behavior, lock scope, live charging estimates, 12-hour Hong Kong time, remote config parsing/clamping and signatures, crop command construction and fail-closed capture, snapshot ingest and retention cleanup (including Drive trash success, failure, and missing-file paths), plate/VLM identification and policy suppression, feedback/reassign/ignore (including the Ignored sync skip), and the API envelope. Twenty-one jsdom integration tests drive the real UI modules against the Apps Script VM with mocked Tesla, CLP, and Sheet data. The bill upload path was verified in a real browser against a real CLP bill export, including its split-cell sub-period rows; the parser also normalizes NFKC compatibility CJK forms. Browser smoke tests are documented in the implementation plan.
+The suite currently has 307 tests and covers frontend logic, API payloads, Apps Script logic, Sheet migration, Sheet date-cell coercion, Tesla token/session mapping, CLP parsers, rate validation, duplicate-rate handling, bill PDF parsing (including the inferred cutoff), bill storage/allocation, bill-period filtering, publish gating, per-car peak-factor calibration, owner actions, family claims, plain-URL QR generation, removal of the manual start UI and `append` action, delete-release behavior, lock scope, live charging estimates, 12-hour Hong Kong time, remote config parsing/clamping and signatures, crop command construction and fail-closed capture, snapshot ingest and retention cleanup (including Drive trash success, failure, and missing-file paths), plate/VLM identification and policy suppression, the adaptive start-watch plan and trigger install, one-attempt start claims (including reference-only and policy-gated VLM rejection and `vision.engine=off`), the notification outbox and signed `outbox`/`ackNotification` actions, end-notification gating, feedback/reassign/ignore (including the Ignored sync skip), and the API envelope. Thirty-two jsdom integration tests drive the real UI modules against the Apps Script VM with mocked Tesla, CLP, and Sheet data. The bill upload path was verified in a real browser against a real CLP bill export, including its split-cell sub-period rows; the parser also normalizes NFKC compatibility CJK forms. Browser smoke tests are documented in the implementation plan.
 
 CI: [`.github/workflows/test.yml`](.github/workflows/test.yml) runs `npm ci && npm test` on Node 20 for every push and pull request.
 
