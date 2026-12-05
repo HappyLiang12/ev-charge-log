@@ -884,6 +884,14 @@ function findNotificationByEventKey_(eventKey) {
   return null;
 }
 
+function findNotificationById_(id) {
+  var rows = readNotifications_();
+  for (var i = 0; i < rows.length; i += 1) {
+    if (rows[i].id === String(id)) return rows[i];
+  }
+  return null;
+}
+
 function appendNotification_(event) {
   var existing = findNotificationByEventKey_(event.eventKey);
   if (existing) return existing;

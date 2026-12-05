@@ -57,7 +57,9 @@ function doPost(e) {
     lock.waitLock(30000);
     try {
       var result;
-      if (action === 'append') result = appendAction_(data);
+      if (action === 'outbox') result = outboxAction_(data);
+      else if (action === 'ackNotification') result = ackNotificationAction_(data);
+      else if (action === 'append') result = appendAction_(data);
       else if (action === 'delete') result = deleteAction_(data);
       else if (action === 'assign') result = assignAction_(data);
       else if (action === 'claim') result = claimAction_(data);
