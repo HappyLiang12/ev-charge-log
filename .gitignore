@@ -1,6 +1,7 @@
 node_modules/
 .DS_Store
 *.log
+.worktrees/
 tools/.env.tesla.local
 tools/.tesla-refresh-token.local
 
