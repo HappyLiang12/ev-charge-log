@@ -3033,6 +3033,29 @@ test('ackNotification marks sent and keeps failures pending until three attempts
   assert.equal(first.notification.attempts, 1);
 });
 
+test('ackNotification signs the raw error and truncates only the stored lastError', () => {
+  const at = new Date().toISOString();
+  const rawError = 'E'.repeat(300);
+  const signature = crypto.createHmac('sha256', SNAPSHOT_SECRET)
+    .update(`ackNotification\nn-1\nfailed\n${at}\n${rawError}`).digest('hex');
+  const env = setup({
+    props: { RELAY_HMAC_SECRET: SNAPSHOT_SECRET },
+    sheets: {
+      Notifications: [
+        ['id', 'eventKey', 'type', 'recordId', 'car', 'carName', 'startAt', 'status', 'attempts', 'lastError'],
+        ['n-1', 'live-1:start', 'start', 'live-1', 'vigo', 'Vigo', '2026-12-05T02:31:39.555Z', 'pending', 0, ''],
+      ],
+    },
+  });
+  const result = send(env, { action: 'ackNotification', id: 'n-1', status: 'failed', at, error: rawError, signature });
+  // The Pi signs the raw error string, so truncating before the HMAC would
+  // reject every long error forever.
+  assert.equal(result.ok, true);
+  assert.equal(result.notification.attempts, 1);
+  assert.equal(result.notification.lastError.length, 200);
+  assert.equal(result.notification.lastError, rawError.slice(0, 200));
+});
+
 test('ackNotification gives up after three failures and marks a sent row', () => {
   const notificationRow = () => [
     'id', 'eventKey', 'type', 'recordId', 'car', 'carName', 'startAt', 'status', 'attempts', 'lastError',

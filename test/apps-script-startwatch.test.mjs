@@ -182,6 +182,65 @@ test('startWatchTick creates one live claim and one start notification', () => {
   assert.equal(plain(env.call('readNotifications_')).length, 1);
 });
 
+test('startWatchTick accepts the time-driven trigger event object', () => {
+  // Apps Script calls a time-driven handler with an event object, not a number.
+  // The object must never reach `new Date(...)`; the numeric now path is used.
+  const { env } = tickEnv();
+  const result = plain(env.call('startWatchTick', { triggerUid: 't-1', authMode: 'FULL' }));
+  assert.equal(result.ok, true);
+  assert.equal(result.claimed, true);
+  assert.equal(result.notification.type, 'start');
+  const checkedAt = Date.parse(env.props.START_WATCH_LAST_CHECK_AT);
+  assert.equal(Number.isNaN(checkedAt), false);
+  assert.ok(Math.abs(Date.now() - checkedAt) < 60000);
+  const records = plain(env.call('readLog_'));
+  assert.equal(records.length, 1);
+  assert.equal(records[0].source, 'live');
+  assert.equal(Number.isNaN(Date.parse(records[0].startAt)), false);
+});
+
+test('startWatchTick takes the event object skip path when the charger is idle', () => {
+  const { env } = tickEnv({ charging: false });
+  const result = plain(env.call('startWatchTick', { triggerUid: 't-2', authMode: 'FULL' }));
+  assert.equal(result.skipped, 'not_charging');
+  assert.equal(plain(env.call('readLog_')).length, 0);
+});
+
+test('startWatchTick retries the start row after a notification append failure', () => {
+  const { env } = tickEnv();
+  const appendNotification = env.context.appendNotification_;
+  let failures = 0;
+  env.context.appendNotification_ = (event) => {
+    if (failures === 0) {
+      failures += 1;
+      throw new Error('Notifications sheet unavailable');
+    }
+    return appendNotification(event);
+  };
+  assert.throws(
+    () => env.call('startWatchTick', Date.parse('2026-12-05T01:31:30.000Z')),
+    /Notifications sheet unavailable/,
+  );
+  // The live claim exists, but the episode stays retryable so the start row is
+  // not lost; without clearing START_WATCH_ATTEMPTED the end gate would also
+  // suppress the end row for this session.
+  const claimed = plain(env.call('readLog_'));
+  assert.equal(claimed.length, 1);
+  assert.equal(env.props.START_WATCH_ATTEMPTED, undefined);
+  assert.equal(plain(env.call('readNotifications_')).length, 0);
+
+  const retry = plain(env.call('startWatchTick', Date.parse('2026-12-05T01:32:30.000Z')));
+  assert.equal(retry.claimed, true);
+  assert.equal(retry.claim.id, claimed[0].id);
+  const notifications = plain(env.call('readNotifications_'));
+  assert.equal(notifications.length, 1);
+  assert.equal(notifications[0].eventKey, claimed[0].id + ':start');
+  assert.equal(notifications[0].recordId, claimed[0].id);
+  // A third tick in the same episode neither re-identifies nor duplicates.
+  assert.equal(plain(env.call('startWatchTick', Date.parse('2026-12-05T01:33:30.000Z'))).skipped, 'attempted');
+  assert.equal(plain(env.call('readNotifications_')).length, 1);
+});
+
 test('startWatchTick is idempotent for the same charging episode', () => {
   const { env, calls } = tickEnv();
   env.call('startWatchTick', Date.parse('2026-12-05T01:31:30.000Z'));
