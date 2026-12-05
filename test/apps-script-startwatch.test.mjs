@@ -253,3 +253,111 @@ test('startWatchTick does nothing and calls no provider when vision.engine is of
   assert.equal(plain(env.call('readLog_')).length, 0);
   assert.equal(plain(env.call('readNotifications_')).length, 0);
 });
+
+test('enqueueEndNotification_ writes an end row only when a start exists', () => {
+  const env = createAppsScriptEnv({
+    props: { SHEET_ID: 'fake-sheet' },
+    sheets: {
+      Rates: [
+        ['month', 'basicOffPeak', 'basicPeak', 'fuelAdjustment', 'rebate', 'peakStart', 'peakEnd'],
+        ['2026-12', 94.5, 137.5, 47.4, 0, '16:00', '23:00'],
+      ],
+      Notifications: [
+        ['id', 'eventKey', 'type', 'recordId', 'car', 'carName', 'startAt', 'kWh', 'cost', 'status', 'attempts'],
+        ['n-1', 'rec-1:start', 'start', 'rec-1', 'vigo', 'Vigo', '2026-12-01T02:00:00.000Z', '', '', 'sent', 1],
+      ],
+    },
+  });
+  const created = env.call('enqueueEndNotification_', {
+    id: 'rec-1', car: 'vigo', startAt: '2026-12-01T02:00:00.000Z',
+    teslaStartAt: '2026-12-01T02:00:00.000Z', teslaEndAt: '2026-12-01T04:00:00.000Z',
+    kWh: 20, peakKWh: 0, offPeakKWh: 20, durationSec: 7200, source: 'tesla+live',
+  });
+  assert.equal(created.type, 'end');
+  assert.equal(created.eventKey, 'rec-1:end');
+  assert.equal(created.kWh, 20);
+  assert.equal(created.cost, 28.38);
+});
+
+test('enqueueEndNotification_ does nothing without a start notification', () => {
+  const env = createAppsScriptEnv({ props: { SHEET_ID: 'fake-sheet' }, sheets: { Notifications: [['id', 'eventKey', 'type', 'recordId', 'status']] } });
+  const created = env.call('enqueueEndNotification_', {
+    id: 'rec-2', car: 'vigo', startAt: '2026-12-01T02:00:00.000Z',
+    teslaStartAt: '2026-12-01T02:00:00.000Z', teslaEndAt: '2026-12-01T04:00:00.000Z',
+    kWh: 20, peakKWh: 0, offPeakKWh: 20, durationSec: 7200,
+  });
+  assert.equal(created, null);
+  assert.equal(env.call('readNotifications_').length, 0);
+});
+
+test('sync enqueues an end notification for a live claim with a start notification', () => {
+  const env = createAppsScriptEnv({
+    props: { SHEET_ID: 'fake-sheet' },
+    sheets: {
+      Log: [
+        ['id', 'startAt', '日期', '時間', 'car', 'kWh', 'durationSec', 'teslaKey', 'source'],
+        ['live-9', '2026-12-01T02:30:00.000Z', '2026-12-01', '10:30', 'vigo', '', '', '', 'live'],
+      ],
+      Cars: [['id', 'name', 'active', 'createdAt'], ['vigo', 'Vigo', 'TRUE', '']],
+      Rates: [
+        ['month', 'basicOffPeak', 'basicPeak', 'fuelAdjustment', 'rebate', 'peakStart', 'peakEnd'],
+        ['2026-12', 94.5, 137.5, 47.4, 0, '16:00', '23:00'],
+      ],
+      Notifications: [
+        ['id', 'eventKey', 'type', 'recordId', 'car', 'carName', 'startAt', 'kWh', 'cost', 'status', 'attempts'],
+        ['n-1', 'live-9:start', 'start', 'live-9', 'vigo', 'Vigo', '2026-12-01T02:30:00.000Z', '', '', 'pending', 0],
+      ],
+      Snapshots: [['id', 'capturedAt', 'driveFileId']],
+    },
+  });
+  const result = plain(env.call('syncApply_', [{
+    startAt: '2026-12-01T02:00:00.000Z',
+    endAt: '2026-12-01T04:00:00.000Z',
+    kWh: 10,
+    durationSec: 7200,
+    teslaKey: 'k-live',
+  }], '2026-12-05T00:00:00.000Z'));
+  assert.equal(result.matched, 1);
+  assert.equal(plain(env.call('readLog_'))[0].source, 'tesla+live');
+  const notifications = plain(env.call('readNotifications_'));
+  assert.equal(notifications.length, 2);
+  const end = notifications.find((row) => row.eventKey === 'live-9:end');
+  assert.equal(end.type, 'end');
+  assert.equal(end.recordId, 'live-9');
+  assert.equal(end.startAt, '2026-12-01T02:00:00.000Z');
+  assert.equal(end.kWh, 10);
+  assert.equal(end.cost, 14.19);
+});
+
+test('sync does not enqueue an end notification for a session assigned after completion', () => {
+  const env = createAppsScriptEnv({
+    props: { SHEET_ID: 'fake-sheet' },
+    sheets: {
+      Log: [
+        ['id', 'startAt', '日期', '時間', 'car', 'kWh', 'durationSec', 'teslaKey', 'source'],
+        ['man-1', '2026-12-01T02:00:00.000Z', '2026-12-01', '10:00', 'vigo', '', '', '', 'manual'],
+      ],
+      Cars: [['id', 'name', 'active', 'createdAt'], ['vigo', 'Vigo', 'TRUE', '']],
+      Rates: [
+        ['month', 'basicOffPeak', 'basicPeak', 'fuelAdjustment', 'rebate', 'peakStart', 'peakEnd'],
+        ['2026-12', 94.5, 137.5, 47.4, 0, '16:00', '23:00'],
+      ],
+      Notifications: [['id', 'eventKey', 'type', 'recordId', 'status']],
+      Snapshots: [['id', 'capturedAt', 'driveFileId']],
+    },
+  });
+  const result = plain(env.call('syncApply_', [{
+    startAt: '2026-12-01T02:00:00.000Z',
+    endAt: '2026-12-01T04:00:00.000Z',
+    kWh: 10,
+    durationSec: 7200,
+    teslaKey: 'k-man',
+  }], '2026-12-05T00:00:00.000Z'));
+  // Positive control: the late assignment itself succeeded.
+  assert.equal(result.matched, 1);
+  const records = plain(env.call('readLog_'));
+  assert.equal(records.length, 1);
+  assert.equal(records[0].source, 'tesla+manual');
+  assert.equal(records[0].teslaKey, 'k-man');
+  assert.equal(plain(env.call('readNotifications_')).length, 0);
+});
