@@ -6,7 +6,6 @@ import {
   fetchFamilyData,
   fetchOwnerData,
   fetchLatestSnapshot,
-  postRecord,
   deleteRecord,
   syncTesla,
   assignSession,
@@ -117,20 +116,6 @@ test('fetchLatestSnapshot requests the latest snapshot and normalizes it', async
 test('fetchLatestSnapshot returns null when no snapshot exists', async () => {
   const snapshot = await fetchLatestSnapshot(base, async () => response({ ok: true, snapshot: null }));
   assert.equal(snapshot, null);
-});
-
-test('postRecord sends car, startAt, and Hong Kong date/time as text/plain', async () => {
-  const captured = {};
-  await postRecord(base, record, 'model3', captureFetch({ ok: true }, captured));
-  assert.equal(captured.init.method, 'POST');
-  assert.equal(captured.init.headers['Content-Type'], 'text/plain;charset=utf-8');
-  assert.deepEqual(JSON.parse(captured.init.body), {
-    id: 'rec-1',
-    car: 'model3',
-    startAt: '2026-11-14T05:00:00.000Z',
-    date: '2026-11-14',
-    time: '13:00',
-  });
 });
 
 test('deleteRecord sends the family car scope', async () => {

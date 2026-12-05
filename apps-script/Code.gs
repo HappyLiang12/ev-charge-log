@@ -2,9 +2,6 @@ var MAX_BODY_BYTES_ = 16384;
 var MAX_SNAPSHOT_BODY_BYTES_ = 1300000;
 var MAX_SNAPSHOT_IMAGE_BYTES_ = 900000;
 var SNAPSHOT_MAX_AGE_MS_ = 10 * 60 * 1000;
-var PENDING_DUPLICATE_WINDOW_MS_ = 30 * 60 * 1000;
-var PENDING_START_LOOKBACK_MS_ = 24 * 60 * 60 * 1000;
-var PENDING_START_FUTURE_MS_ = 5 * 60 * 1000;
 
 function doGet(e) {
   try {
@@ -34,7 +31,7 @@ function doPost(e) {
     var raw = e && e.postData ? e.postData.contents : '';
     if (!raw || raw.length > MAX_SNAPSHOT_BODY_BYTES_) throw new Error('Request body too large');
     var data = JSON.parse(raw);
-    var action = String(data.action || 'append');
+    var action = String(data.action || '');
     if (action !== 'snapshot' && raw.length > MAX_BODY_BYTES_) throw new Error('Request body too large');
     // Sync fetches Tesla outside the lock and locks only for Sheet reads/writes.
     if (action === 'sync') return json_(merge_({ ok: true }, syncAction_(data)));
@@ -59,7 +56,6 @@ function doPost(e) {
       var result;
       if (action === 'outbox') result = outboxAction_(data);
       else if (action === 'ackNotification') result = ackNotificationAction_(data);
-      else if (action === 'append') result = appendAction_(data);
       else if (action === 'delete') result = deleteAction_(data);
       else if (action === 'assign') result = assignAction_(data);
       else if (action === 'claim') result = claimAction_(data);
@@ -596,56 +592,6 @@ function prunePendingStarts_(nowMs, carId) {
     if (deleteLog_(record.id)) removed += 1;
   }
   return removed;
-}
-
-function appendAction_(data) {
-  if (!validCarId_(data.car)) throw new Error('Invalid car');
-  var car = findCar_(data.car);
-  if (!car || !car.active) throw new Error('Unknown or inactive car: ' + data.car);
-  if (!data.id || !/^[A-Za-z0-9-]{1,64}$/.test(String(data.id))) throw new Error('Invalid id');
-  if (!validIso_(data.startAt)) throw new Error('Invalid startAt');
-  if (data.date !== hkDateString_(data.startAt) || data.time !== hkTimeString_(data.startAt)) {
-    throw new Error('Date/time mismatch');
-  }
-  var records = readLog_();
-  for (var i = 0; i < records.length; i += 1) {
-    if (records[i].id !== String(data.id)) continue;
-    if (records[i].car !== car.id) throw new Error('Record does not belong to this car');
-    return { record: records[i] };
-  }
-  var nowMs = Date.now();
-  var startMs = Date.parse(data.startAt);
-  if (startMs > nowMs + PENDING_START_FUTURE_MS_ || startMs < nowMs - PENDING_START_LOOKBACK_MS_) {
-    throw new Error('Start time outside the accepted window');
-  }
-  prunePendingStarts_(nowMs, car.id);
-  records = readLog_();
-  var duplicate = null;
-  for (var j = 0; j < records.length; j += 1) {
-    if (!isPendingManual_(records[j]) || records[j].car !== car.id) continue;
-    var otherStart = Date.parse(records[j].startAt);
-    if (isNaN(otherStart) || Math.abs(otherStart - startMs) > PENDING_DUPLICATE_WINDOW_MS_) continue;
-    duplicate = records[j];
-    break;
-  }
-  if (duplicate) return { record: duplicate, existing: true };
-  var record = {
-    id: String(data.id),
-    car: car.id,
-    startAt: new Date(data.startAt).toISOString(),
-    date: hkDateString_(data.startAt),
-    time: hkTimeString_(data.startAt),
-    kWh: null,
-    durationSec: null,
-    teslaStartAt: null,
-    teslaEndAt: null,
-    peakKWh: null,
-    offPeakKWh: null,
-    teslaKey: null,
-    source: 'manual',
-  };
-  appendLog_(record);
-  return { record: record };
 }
 
 function deleteAction_(data) {

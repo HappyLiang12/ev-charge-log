@@ -86,45 +86,16 @@ const rateRowFor = (iso) => {
   return [parts.date.slice(0, 7), 94.5, 137.5, 47.4, 0, '16:00', '23:00', 'clp', iso, 'FALSE'];
 };
 
-test('append dedupes a pending start for the same car inside the window', () => {
-  const env = setup({ sheets: { Cars: [CARS_HEADER, ['model3', 'Model 3', 'TRUE', 'x']] } });
-  const now = Date.now();
-  const first = new Date(now - 5 * 60000).toISOString();
-  const second = new Date(now - 60000).toISOString();
-  const created = send(env, appendBody('a-1', first));
-  assert.equal(created.ok, true);
-  const duplicate = send(env, appendBody('a-2', second));
-  assert.equal(duplicate.ok, true);
-  assert.equal(duplicate.existing, true);
-  assert.equal(plain(duplicate.record).id, 'a-1');
-  const records = plain(env.call('readLog_'));
-  assert.equal(records.length, 1);
-  assert.equal(records[0].id, 'a-1');
-});
-
-test('append rejects start times outside the accepted window', () => {
-  const env = setup({ sheets: { Cars: [CARS_HEADER, ['model3', 'Model 3', 'TRUE', 'x']] } });
-  const old = send(env, appendBody('w-1', new Date(Date.now() - 25 * 3600 * 1000).toISOString()));
-  assert.equal(old.ok, false);
-  assert.match(old.error, /window/);
-  const future = send(env, appendBody('w-2', new Date(Date.now() + 10 * 60000).toISOString()));
-  assert.equal(future.ok, false);
-  assert.match(future.error, /window/);
-  assert.equal(plain(env.call('readLog_')).length, 0);
-});
-
-test('append prunes stale pending starts for the car', () => {
-  const now = Date.now();
-  const stale = new Date(now - 48 * 3600 * 1000).toISOString();
-  const recent = new Date(now - 3600 * 1000).toISOString();
-  const env = setup({ sheets: {
-    Cars: [CARS_HEADER, ['model3', 'Model 3', 'TRUE', 'x'], ['ix3', 'iX3', 'TRUE', 'x']],
-    Log: [LOG_HEADER, pendingLogRow('old-model3', 'model3', stale), pendingLogRow('recent-ix3', 'ix3', recent)],
-  } });
-  const result = send(env, appendBody('new-model3', new Date(now).toISOString()));
-  assert.equal(result.ok, true);
-  const ids = plain(env.call('readLog_')).map((record) => record.id).sort();
-  assert.deepEqual(ids, ['new-model3', 'recent-ix3']);
+test('removed manual append action is rejected', () => {
+  const env = setup({
+    sheets: {
+      Cars: [CARS_HEADER, ['model3', 'Model 3', 'TRUE', 'x']],
+      Log: [LOG_HEADER],
+    },
+  });
+  const result = send(env, appendBody('a-1', new Date().toISOString()));
+  assert.equal(result.ok, false);
+  assert.match(result.error, /Invalid action/);
 });
 
 test('delete removes an unassigned manual start', () => {
@@ -667,57 +638,6 @@ test('doGet and doPost both serialize on the script lock', () => {
   receive(env, { car: 'model3' });
   send(env, { id: 'lock-1', car: 'model3', startAt: '2026-11-14T05:00:00.000Z', date: '2026-11-14', time: '13:00' });
   assert.deepEqual(events, ['wait', 'release', 'wait', 'release']);
-});
-
-test('family append cannot reuse an id that belongs to another car', () => {
-  const env = setup({
-    sheets: {
-      Log: [LOG_HEADER, row({ 0: 'leaf-1', 4: 'leaf', 11: 'din:leaf-1' })],
-      Cars: [
-        CARS_HEADER,
-        ['model3', 'Model 3', 'TRUE', 'x'],
-        ['leaf', 'Leaf', 'TRUE', 'x'],
-      ],
-    },
-  });
-  const result = send(env, {
-    id: 'leaf-1',
-    car: 'model3',
-    startAt: '2026-11-14T05:00:00.000Z',
-    date: '2026-11-14',
-    time: '13:00',
-  });
-  assert.equal(result.ok, false);
-  assert.match(result.error, /does not belong to this car/);
-  assert.equal(plain(env.call('readLog_')).length, 1);
-});
-
-test('append is idempotent and rejects a Hong Kong date/time mismatch', () => {
-  const env = setup({
-    sheets: {
-      Log: [LOG_HEADER],
-      Cars: [CARS_HEADER, ['model3', 'Model 3', 'TRUE', 'x']],
-    },
-  });
-  const startIso = new Date(Date.now() - 5 * 60000).toISOString();
-  const parts = hkParts(startIso);
-  const body = {
-    id: 'new-1',
-    car: 'model3',
-    startAt: startIso,
-    date: parts.date,
-    time: parts.time,
-  };
-  const first = send(env, body);
-  assert.equal(first.ok, true);
-  assert.equal(first.record.id, 'new-1');
-  const second = send(env, body);
-  assert.equal(second.ok, true);
-  assert.equal(plain(env.call('readLog_')).filter((record) => record.id === 'new-1').length, 1);
-  const wrongTime = parts.time === '00:00' ? '01:00' : '00:00';
-  const mismatch = send(env, { ...body, id: 'new-2', time: wrongTime });
-  assert.equal(mismatch.ok, false);
-  assert.match(mismatch.error, /Date\/time mismatch/);
 });
 
 test('family delete is scoped to its car and releases a Tesla session to unassigned', () => {
