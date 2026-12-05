@@ -31,6 +31,49 @@ test('startWatchPlan_ uses the default plan for a small sample', () => {
   assert.deepEqual(plan.highHours, [9, 21, 22, 23]);
 });
 
+const tickTriggers = (env) => env.context.ScriptApp.getProjectTriggers()
+  .filter((trigger) => trigger.getHandlerFunction() === 'startWatchTick');
+
+test('installStartWatch creates exactly one one-minute trigger and writes the plan', () => {
+  const env = createAppsScriptEnv({ props: { SHEET_ID: 'fake-sheet' } });
+  assert.deepEqual(plain(env.call('installStartWatch')), { ok: true, minutes: 1, replaced: 0 });
+  const triggers = env.context.ScriptApp.getProjectTriggers();
+  assert.equal(triggers.length, 1);
+  assert.equal(triggers[0].getHandlerFunction(), 'startWatchTick');
+  assert.equal(triggers[0].minutes, 1); // fake exposes everyMinutes() on the trigger
+  const stored = JSON.parse(env.props.START_WATCH_PLAN);
+  assert.equal(stored.version, 1);
+  assert.deepEqual(stored.highHours, [9, 21, 22, 23]);
+  assert.equal(stored.highMinutes, 1);
+  assert.equal(stored.lowMinutes, 15);
+  assert.equal(stored.sampleStarts, 0);
+  assert.equal(typeof stored.updatedAt, 'string');
+});
+
+test('installStartWatch replaces an existing startWatchTick trigger instead of adding one', () => {
+  const env = createAppsScriptEnv({ props: { SHEET_ID: 'fake-sheet' } });
+  env.call('installStartWatch');
+  const first = tickTriggers(env)[0];
+  assert.deepEqual(plain(env.call('installStartWatch')), { ok: true, minutes: 1, replaced: 1 });
+  const triggers = env.context.ScriptApp.getProjectTriggers();
+  assert.equal(triggers.length, 1);
+  assert.notEqual(tickTriggers(env)[0], first);
+});
+
+test('removeStartWatch deletes only startWatchTick triggers', () => {
+  const env = createAppsScriptEnv({ props: { SHEET_ID: 'fake-sheet' } });
+  env.context.ScriptApp.newTrigger('syncTick').timeBased().everyMinutes(5).create();
+  env.call('installStartWatch');
+  assert.equal(env.context.ScriptApp.getProjectTriggers().length, 2);
+  assert.deepEqual(plain(env.call('removeStartWatch')), { ok: true, removed: 1 });
+  const remaining = env.context.ScriptApp.getProjectTriggers();
+  assert.equal(remaining.length, 1);
+  assert.equal(remaining[0].getHandlerFunction(), 'syncTick');
+  assert.equal(tickTriggers(env).length, 0);
+  assert.deepEqual(plain(env.call('removeStartWatch')), { ok: true, removed: 0 });
+  assert.equal(env.context.ScriptApp.getProjectTriggers().length, 1);
+});
+
 test('startWatchDue_ honors high and low intervals', () => {
   const env = createAppsScriptEnv({ props: { SHEET_ID: 'fake-sheet' } });
   const plan = { highHours: [9], highMinutes: 1, lowMinutes: 15 };
