@@ -127,22 +127,24 @@ test('startWatchDue_ honors high and low intervals', () => {
   assert.equal(env.call('startWatchDue_', plan, eleven, eleven - 16 * 60000), true);
 });
 
-function tickEnv({ charging = true, vision = 'unknown', vlm = null } = {}) {
+function tickEnv({ charging = true, vlm = null, engine = 'plate+vlm', photos, feedback } = {}) {
   let visionCalls = 0;
   let vlmCalls = 0;
+  const sheets = {
+    Config: [
+      ['key', 'value', 'updatedAt', 'notes'],
+      ['vision.engine', engine, '', ''],
+      ['vision.vlmModel', 'deepseek-flash', '', ''],
+      ['vision.minConfidence', '0.8', '', ''],
+    ],
+    Cars: [['id', 'name', 'active', 'createdAt'], ['vigo', 'Vigo', 'TRUE', '']],
+    CarPhotos: photos || [['carId', 'fileId', 'lighting', 'active', 'createdAt', 'view'], ['vigo', 'ref-1', 'day', 'TRUE', '', 'side']],
+    Snapshots: [['id', 'capturedAt', 'driveFileId'], ['snap-1', '2026-12-05T01:31:00.000Z', 'file-1']],
+  };
+  if (feedback) sheets.Feedback = feedback;
   const env = createAppsScriptEnv({
     props: { SHEET_ID: 'fake-sheet', TESLA_SITE_ID: 'site-1', RELAY_HMAC_SECRET: 'secret', CLOUD_VISION_API_KEY: 'key', DEEPSEEK_API_KEY: 'key' },
-    sheets: {
-      Config: [
-        ['key', 'value', 'updatedAt', 'notes'],
-        ['vision.engine', 'plate+vlm', '', ''],
-        ['vision.vlmModel', 'deepseek-flash', '', ''],
-        ['vision.minConfidence', '0.8', '', ''],
-      ],
-      Cars: [['id', 'name', 'active', 'createdAt'], ['vigo', 'Vigo', 'TRUE', '']],
-      CarPhotos: [['carId', 'fileId', 'lighting', 'active', 'createdAt', 'view'], ['vigo', 'ref-1', 'day', 'TRUE', '', 'side']],
-      Snapshots: [['id', 'capturedAt', 'driveFileId'], ['snap-1', '2026-12-05T01:31:00.000Z', 'file-1']],
-    },
+    sheets,
     fetch: (url) => {
       if (url.includes('/token')) return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ access_token: 'a', expires_in: 3600 }) };
       if (url.includes('/charger_live_status')) {
@@ -165,10 +167,14 @@ function tickEnv({ charging = true, vision = 'unknown', vlm = null } = {}) {
 }
 
 test('startWatchTick creates one live claim and one start notification', () => {
-  const { env } = tickEnv();
+  const { env, calls } = tickEnv();
   const result = plain(env.call('startWatchTick', Date.parse('2026-12-05T01:31:30.000Z')));
   assert.equal(result.claimed, true);
+  assert.equal(result.status, 'matched');
   assert.equal(result.notification.type, 'start');
+  // One VLM call with reference photos; startWatch never runs plate OCR.
+  assert.equal(calls().vlmCalls, 1);
+  assert.equal(calls().visionCalls, 0);
   const records = plain(env.call('readLog_'));
   assert.equal(records.length, 1);
   assert.equal(records[0].source, 'live');
@@ -181,21 +187,69 @@ test('startWatchTick is idempotent for the same charging episode', () => {
   env.call('startWatchTick', Date.parse('2026-12-05T01:31:30.000Z'));
   const second = plain(env.call('startWatchTick', Date.parse('2026-12-05T01:32:30.000Z')));
   assert.equal(second.skipped, 'attempted');
+  // A repeated tick inside the episode neither re-identifies nor duplicates.
+  assert.equal(calls().vlmCalls, 1);
   assert.equal(plain(env.call('readLog_')).length, 1);
   assert.equal(plain(env.call('readNotifications_')).length, 1);
 });
 
 test('startWatchTick sends nothing when identification fails', () => {
-  const { env } = tickEnv({ vlm: '{"carId":"unknown","confidence":0.2,"reason":"unclear"}' });
+  const { env, calls } = tickEnv({ vlm: '{"carId":"unknown","confidence":0.2,"reason":"unclear"}' });
   const result = plain(env.call('startWatchTick', Date.parse('2026-12-05T01:31:30.000Z')));
   assert.equal(result.claimed, false);
+  assert.equal(result.skipped, 'unknown');
+  assert.equal(calls().vlmCalls, 1);
+  assert.equal(calls().visionCalls, 0);
   assert.equal(plain(env.call('readLog_')).length, 0);
   assert.equal(plain(env.call('readNotifications_')).length, 0);
 });
 
-test('startWatchTick does nothing when the charger is idle', () => {
+test('startWatchTick resets the episode flags when the charger is idle', () => {
   const { env } = tickEnv({ charging: false });
+  env.props.START_WATCH_EPISODE = '2026-12-05T01:00:00.000Z';
+  env.props.START_WATCH_ATTEMPTED = 'true';
   const result = plain(env.call('startWatchTick', Date.parse('2026-12-05T01:31:30.000Z')));
   assert.equal(result.skipped, 'not_charging');
+  assert.equal(env.props.START_WATCH_EPISODE, undefined);
+  assert.equal(env.props.START_WATCH_ATTEMPTED, undefined);
+});
+
+test('startWatchTick rejects a text-only VLM match that used no reference photos', () => {
+  // Header-only CarPhotos: no references are attached, so the VLM call is text-only.
+  const { env, calls } = tickEnv({
+    photos: [['carId', 'fileId', 'lighting', 'active', 'createdAt', 'view']],
+  });
+  const result = plain(env.call('startWatchTick', Date.parse('2026-12-05T01:31:30.000Z')));
+  assert.equal(calls().vlmCalls, 1);
+  assert.equal(calls().visionCalls, 0);
+  assert.notEqual(result.claimed, true);
+  assert.equal(result.skipped, 'unknown');
   assert.equal(plain(env.call('readLog_')).length, 0);
+  assert.equal(plain(env.call('readNotifications_')).length, 0);
+});
+
+test('startWatchTick rejects a VLM match blocked by the feedback policy gate', () => {
+  const feedback = [['id', 'recordId', 'startAt', 'engine', 'suggestedCar', 'chosenCar', 'confidence', 'plate', 'snapshotId', 'lighting', 'actor', 'createdAt']];
+  for (let i = 0; i < 5; i += 1) {
+    feedback.push([`f-${i}`, `r-${i}`, '', 'vlm', 'vigo', 'guest', '0.99', '', '', 'day', 'owner', '']);
+  }
+  const { env, calls } = tickEnv({ feedback });
+  const result = plain(env.call('startWatchTick', Date.parse('2026-12-05T01:31:30.000Z')));
+  assert.equal(calls().vlmCalls, 1);
+  assert.equal(calls().visionCalls, 0);
+  assert.notEqual(result.claimed, true);
+  assert.equal(result.skipped, 'unknown');
+  assert.equal(plain(env.call('readLog_')).length, 0);
+  assert.equal(plain(env.call('readNotifications_')).length, 0);
+});
+
+test('startWatchTick does nothing and calls no provider when vision.engine is off', () => {
+  const { env, calls } = tickEnv({ engine: 'off' });
+  const result = plain(env.call('startWatchTick', Date.parse('2026-12-05T01:31:30.000Z')));
+  assert.equal(result.skipped, 'vision_off');
+  assert.equal(calls().vlmCalls, 0);
+  assert.equal(calls().visionCalls, 0);
+  assert.equal(env.props.START_WATCH_ATTEMPTED, 'true');
+  assert.equal(plain(env.call('readLog_')).length, 0);
+  assert.equal(plain(env.call('readNotifications_')).length, 0);
 });
