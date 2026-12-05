@@ -181,6 +181,21 @@ New systemd service on the Pi: `ev-wa-bot`.
 
 The Pi does not trigger identification and does not hold DeepSeek or Cloud Vision keys. It only sends notifications.
 
+### WhatsApp isolation
+
+The bot is a send-only notifier for one group:
+
+- `WA_GROUP_JID` is a single configured group JID and must end in `@g.us`.
+- Every send goes through `sendToConfiguredGroup()`; it throws before sending when the target JID differs from `WA_GROUP_JID`.
+- No other `sendMessage` target is allowed.
+- The bot does not register an inbound message handler, does not process commands, and does not read or store message content from any chat.
+- History sync is disabled: `syncFullHistory: false` and `shouldSyncHistoryMessage: () => false`.
+- Presence is not marked online: `markOnlineOnConnect: false`.
+- No group metadata changes, contact queries, profile reads, status reads, or reactions.
+- Logs contain only notification id, type, status, and error class; never chat content or other JIDs.
+
+Residual risk: Baileys is a linked device on the main WhatsApp account. Disabling history sync and inbound handlers prevents this service from reading/storing other chats, but it cannot guarantee the protocol delivers no account metadata to the linked device. Strict account-level isolation requires a secondary WhatsApp number; that is not the selected MVP and must remain documented.
+
 ## 9. Manual Start Removal
 
 Remove:
@@ -282,32 +297,52 @@ The 1-minute trigger runs 1,440 times/day, but most ticks exit after reading the
 - Retry/backoff and `failed` transition.
 - Kill switch.
 - Restart recovery and stale-row skipping.
+- Group isolation: `sendToConfiguredGroup()` rejects any JID other than `WA_GROUP_JID`; non-`@g.us` config is rejected.
+- No inbound handler is registered; history sync and online presence flags are disabled.
+- Logger output contains no chat content or non-allowlisted JIDs.
 
 ### Live verification
 
 1. Deploy Apps Script version.
 2. Install `startWatchTick` trigger and confirm `START_WATCH_PLAN`.
-3. Pair the Pi bot with the main WhatsApp number and join the test group.
-4. Park a known car and start charging.
-5. Verify exactly one live claim, one start message, and no duplicate on repeated trigger ticks.
-6. Complete the charge, sync, and verify one end message with kWh/cost.
-7. Verify a failed identification produces no message and remains claimable later.
-8. Verify `waBot.enabled=false` and `systemctl stop ev-wa-bot` stop delivery without affecting charge records.
+3. Pair the Pi bot with the main WhatsApp number and join the temporary test group.
+4. Send a dry-run notification and verify only the test group receives it.
+5. Verify sending to a second group JID is rejected by the wrapper.
+6. Park a known car and start charging.
+7. Verify exactly one live claim, one start message, and no duplicate on repeated trigger ticks.
+8. Complete the charge, sync, and verify one end message with kWh/cost.
+9. Verify a failed identification produces no message and remains claimable later.
+10. Verify `waBot.enabled=false` and `systemctl stop ev-wa-bot` stop delivery without affecting charge records.
 
 ## 15. Rollout
 
-1. Implement backend, UI removal, Notifications tab, and Pi sender with tests.
+### Phase 1 — Non-WhatsApp changes
+
+1. Implement the backend `startWatchTick`, adaptive plan, auto-claim, `Notifications` outbox, and manual-start removal with tests.
 2. Deploy Apps Script and install the start trigger.
 3. Deploy the frontend without the start button or `start=1` behavior.
-4. Pair the Pi bot and join the group.
-5. Enable `waBot.enabled` only after a dry-run outbox message.
-6. Observe for one week: claim accuracy, duplicate starts, missed starts, Tesla status cost, and trigger runtime.
+4. Verify for a stable observation window: auto-claim accuracy, duplicate prevention, missed starts, outbox rows, Tesla status cost, and trigger runtime.
+5. Do not add Baileys, group JID, or WhatsApp sender in Phase 1.
+
+### Phase 2 — WhatsApp integration
+
+1. Start only after the user explicitly accepts the Phase 1 verification.
+2. Install the Pi `ev-wa-bot` service and Baileys dependency.
+3. Pair with a temporary test group; set `WA_GROUP_JID` only to that group.
+4. Verify send-only isolation before enabling real notifications:
+   - no inbound handler
+   - no history sync
+   - no other JID sends
+   - no chat content in logs
+5. Enable `waBot.enabled` only after a dry-run message reaches the test group.
+6. Observe for one week: delivery success, duplicate messages, retries, Pi resource use, and group isolation.
 7. Recompute the plan and adjust off-peak interval only if cost or latency is unacceptable.
 
 ## 16. Risks
 
 - VLM false positive can auto-claim the wrong car; existing confidence/policy gates and owner correction remain the mitigation.
 - Main WhatsApp number may be banned by the unofficial protocol; the app continues to log charges, but group notifications stop.
+- Main-number Baileys cannot guarantee account-level metadata isolation; code-level isolation is send-only to one group, but a secondary number is required for stronger isolation.
 - Status polling cost may exceed the estimate if Tesla pricing changes or the cache is disabled.
 - Pi 3B may be resource-constrained with relay and Baileys on the same host; systemd resource limits and monitoring are required.
 - A missed start identification is intentionally silent; the session remains claimable after completion.
