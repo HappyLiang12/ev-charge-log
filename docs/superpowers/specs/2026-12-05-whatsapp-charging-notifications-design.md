@@ -88,7 +88,7 @@ The trigger is a poller, not an event listener. The 240-second status cache mean
 - High hours are hours meeting the threshold, sorted by count, capped at six.
 - If fewer than 20 starts exist, use the default high hours `09,21,22,23`.
 - Store the result as JSON in Script Property `START_WATCH_PLAN`.
-- Recalculate daily and after a completed sync.
+- Recalculate when the stored plan is missing or older than 24 hours (checked at the start of every tick, not on a separate daily job) and in `installStartWatch()`. Sync does not refresh the plan.
 
 Example plan:
 
