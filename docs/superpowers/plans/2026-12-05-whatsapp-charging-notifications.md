@@ -578,7 +578,7 @@ git commit -m "feat: add adaptive start watch plan"
 - Modify: `test/apps-script-startwatch.test.mjs`
 
 **Interfaces:**
-- Consumes: `startWatchPlan_`, `startWatchDue_`, `chargerLiveStatus_`, `readLatestSnapshot_`, `readDriveImageBase64_`, `plateIdentify_`, `vlmIdentify_`, `policyAllowsRows_`, `readCarPhotos_`, `appendLog_`, `appendNotification_`
+- Consumes: `startWatchPlan_`, `startWatchDue_`, `chargerLiveStatus_`, `readLatestSnapshot_`, `readDriveImageBase64_`, `vlmIdentify_`, `policyAllowsRows_`, `readCarPhotos_`, `appendLog_`, `appendNotification_`
 - Produces: `startWatchTick(nowMs)` returning `{ ok, skipped?, claimed?, notification?, status? }`
 
 - [ ] **Step 1: Write failing tick tests**
@@ -677,9 +677,7 @@ function startWatchResetEpisode_() {
   props.deleteProperty('START_WATCH_ATTEMPTED');
 }
 
-function startWatchMatch_(image, plan, snapshot) {
-  var plate = plateIdentify_(image, plan.plates);
-  if (plate.status === 'matched') return plate;
+function startWatchMatch_(image, plan) {
   var vlm = vlmIdentify_(image, plan.cars, plan.minConfidence, plan.vlmModel, plan.photos, plan.lighting);
   if (vlm.status !== 'matched' || !vlm.usedReferences) return vlm;
   if (!policyAllowsRows_(plan.feedback, plan.policy.minSamples, plan.policy.minPrecision, 'vlm', vlm.car, plan.lighting)) {
@@ -742,15 +740,19 @@ function startWatchTick(nowMs) {
   }
   if (props.getProperty('START_WATCH_ATTEMPTED') === 'true') return { ok: true, skipped: 'attempted' };
 
+  var config = readConfigMap_().values;
+  var engine = String(configRaw_(config, 'vision.engine', 'plate') || 'plate').toLowerCase();
+  if (engine === 'off') {
+    props.setProperty('START_WATCH_ATTEMPTED', 'true');
+    return { ok: true, skipped: 'vision_off' };
+  }
   var snapshot = readLatestSnapshot_();
   if (!snapshot) {
     props.setProperty('START_WATCH_ATTEMPTED', 'true');
     return { ok: true, skipped: 'no_snapshot' };
   }
   var image = readDriveImageBase64_(snapshot.driveFileId);
-  var config = readConfigMap_().values;
   var planForMatch = {
-    plates: readPlates_(),
     cars: readCars_(),
     photos: readCarPhotos_(),
     feedback: readFeedback_(),
@@ -762,7 +764,7 @@ function startWatchTick(nowMs) {
       minPrecision: configNumber_(config, 'policy.minPrecision', 0.9, 0.5, 0.99),
     },
   };
-  var match = startWatchMatch_(image, planForMatch, snapshot);
+  var match = startWatchMatch_(image, planForMatch);
   props.setProperty('START_WATCH_ATTEMPTED', 'true');
   if (match.status !== 'matched' || !match.car) {
     return { ok: true, skipped: 'unknown', status: match.status };
