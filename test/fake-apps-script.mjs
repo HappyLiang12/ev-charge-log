@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import crypto from 'node:crypto';
 
-const sources = ['Logic.gs', 'SheetRepo.gs', 'Tesla.gs', 'Rates.gs', 'Vision.gs', 'Code.gs'].map((name) => (
+const sources = ['Logic.gs', 'SheetRepo.gs', 'Tesla.gs', 'Rates.gs', 'Vision.gs', 'StartWatch.gs', 'Code.gs'].map((name) => (
   readFileSync(new URL(`../apps-script/${name}`, import.meta.url), 'utf8')
 ));
 

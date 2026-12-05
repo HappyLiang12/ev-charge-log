@@ -3047,3 +3047,115 @@ test('a manual family sync bypasses the recent-sync gate', () => {
   assert.equal(result.ok, true);
   assert.equal(teslaCalls, 1);
 });
+
+test('outbox action requires a valid signature and returns pending rows', () => {
+  const at = new Date().toISOString();
+  const signature = crypto.createHmac('sha256', SNAPSHOT_SECRET)
+    .update(`outbox\n${at}`).digest('hex');
+  const env = setup({
+    props: { RELAY_HMAC_SECRET: SNAPSHOT_SECRET },
+    sheets: {
+      Notifications: [
+        ['id', 'eventKey', 'type', 'recordId', 'car', 'carName', 'startAt', 'status', 'attempts'],
+        ['n-1', 'live-1:start', 'start', 'live-1', 'vigo', 'Vigo', '2026-12-05T02:31:39.555Z', 'pending', 0],
+      ],
+      Config: [['key', 'value', 'updatedAt', 'notes'], ['waBot.enabled', 'true', '', '']],
+    },
+  });
+  const result = send(env, { action: 'outbox', at, signature });
+  assert.equal(result.ok, true);
+  assert.equal(result.enabled, true);
+  assert.equal(result.notifications.length, 1);
+});
+
+test('outbox action rejects a bad signature', () => {
+  const env = setup({ props: { RELAY_HMAC_SECRET: SNAPSHOT_SECRET } });
+  const result = send(env, { action: 'outbox', at: new Date().toISOString(), signature: 'bad' });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /signature/i);
+});
+
+test('ackNotification marks sent and keeps failures pending until three attempts', () => {
+  const at = new Date().toISOString();
+  const signature = crypto.createHmac('sha256', SNAPSHOT_SECRET)
+    .update(`ackNotification\nn-1\nfailed\n${at}\nnetwork`).digest('hex');
+  const env = setup({
+    props: { RELAY_HMAC_SECRET: SNAPSHOT_SECRET },
+    sheets: {
+      Notifications: [
+        ['id', 'eventKey', 'type', 'recordId', 'car', 'carName', 'startAt', 'status', 'attempts', 'lastError'],
+        ['n-1', 'live-1:start', 'start', 'live-1', 'vigo', 'Vigo', '2026-12-05T02:31:39.555Z', 'pending', 0, ''],
+      ],
+    },
+  });
+  const first = send(env, { action: 'ackNotification', id: 'n-1', status: 'failed', at, error: 'network', signature });
+  assert.equal(first.ok, true);
+  assert.equal(first.notification.status, 'pending');
+  assert.equal(first.notification.attempts, 1);
+});
+
+test('ackNotification gives up after three failures and marks a sent row', () => {
+  const notificationRow = () => [
+    'id', 'eventKey', 'type', 'recordId', 'car', 'carName', 'startAt', 'status', 'attempts', 'lastError',
+  ];
+  const env = setup({
+    props: { RELAY_HMAC_SECRET: SNAPSHOT_SECRET },
+    sheets: {
+      Notifications: [
+        notificationRow(),
+        ['n-1', 'live-1:start', 'start', 'live-1', 'vigo', 'Vigo', '2026-12-05T02:31:39.555Z', 'pending', 0, ''],
+        ['n-2', 'live-2:start', 'start', 'live-2', 'vigo', 'Vigo', '2026-12-05T02:41:39.555Z', 'pending', 0, ''],
+      ],
+    },
+  });
+  const ack = (body) => {
+    lastAt = new Date().toISOString();
+    const canonical = ['ackNotification', body.id, body.status, lastAt, body.error].join('\n');
+    const signature = crypto.createHmac('sha256', SNAPSHOT_SECRET).update(canonical).digest('hex');
+    return send(env, { action: 'ackNotification', ...body, at: lastAt, signature });
+  };
+  let lastAt = '';
+  assert.equal(ack({ id: 'n-1', status: 'failed', error: 'network' }).notification.attempts, 1);
+  assert.equal(ack({ id: 'n-1', status: 'failed', error: 'network' }).notification.attempts, 2);
+  const third = ack({ id: 'n-1', status: 'failed', error: 'timeout' });
+  assert.equal(third.notification.attempts, 3);
+  assert.equal(third.notification.status, 'failed');
+  assert.equal(third.notification.lastError, 'timeout');
+  const sent = ack({ id: 'n-2', status: 'sent', error: '' });
+  assert.equal(sent.notification.status, 'sent');
+  assert.equal(sent.notification.attempts, 1);
+  assert.equal(sent.notification.sentAt, lastAt);
+  // Only unsent rows are returned to the bot.
+  const at = new Date().toISOString();
+  const signature = crypto.createHmac('sha256', SNAPSHOT_SECRET).update(`outbox\n${at}`).digest('hex');
+  const outbox = send(env, { action: 'outbox', at, signature });
+  assert.deepEqual(plain(outbox.notifications).map((item) => item.id), []);
+});
+
+test('outbox and ackNotification reject stale timestamps and unknown ids', () => {
+  const env = setup({
+    props: { RELAY_HMAC_SECRET: SNAPSHOT_SECRET },
+    sheets: {
+      Notifications: [
+        ['id', 'eventKey', 'type', 'recordId', 'car', 'carName', 'startAt', 'status', 'attempts', 'lastError'],
+        ['n-1', 'live-1:start', 'start', 'live-1', 'vigo', 'Vigo', '2026-12-05T02:31:39.555Z', 'pending', 0, ''],
+      ],
+    },
+  });
+  const staleAt = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+  const staleOutbox = crypto.createHmac('sha256', SNAPSHOT_SECRET).update(`outbox\n${staleAt}`).digest('hex');
+  const stale = send(env, { action: 'outbox', at: staleAt, signature: staleOutbox });
+  assert.equal(stale.ok, false);
+  assert.match(stale.error, /window/i);
+
+  const at = new Date().toISOString();
+  const missingSignature = crypto.createHmac('sha256', SNAPSHOT_SECRET)
+    .update(`ackNotification\nn-404\nsent\n${at}\n`).digest('hex');
+  const missing = send(env, { action: 'ackNotification', id: 'n-404', status: 'sent', at, error: '', signature: missingSignature });
+  assert.equal(missing.ok, false);
+  assert.match(missing.error, /unknown notification/i);
+
+  const badStatus = send(env, { action: 'ackNotification', id: 'n-1', status: 'pending', at, error: '' });
+  assert.equal(badStatus.ok, false);
+  assert.match(badStatus.error, /status/i);
+});
