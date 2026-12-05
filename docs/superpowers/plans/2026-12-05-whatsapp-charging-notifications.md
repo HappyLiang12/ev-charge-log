@@ -254,7 +254,7 @@ git commit -m "feat: add notifications outbox repository"
 **Interfaces:**
 - Produces: `outboxAction_(data)` and `ackNotificationAction_(data)`
 - `outbox` signature: `HMAC(secret, "outbox\n" + at)`
-- `ackNotification` signature: `HMAC(secret, "ackNotification\n" + id + "\n" + status + "\n" + at + "\n" + error)`
+- `ackNotification` signature: `HMAC(secret, "ackNotification\n" + id + "\n" + status + "\n" + at + "\n" + error)`, where `error` is the raw error string as sent; only the stored `lastError` is truncated to 200 characters.
 - Response: `{ ok: true, enabled, notifications: [...] }`
 
 - [ ] **Step 1: Write failing action tests**
@@ -307,6 +307,29 @@ test('ackNotification marks sent and keeps failures pending until three attempts
   assert.equal(first.notification.status, 'pending');
   assert.equal(first.notification.attempts, 1);
 });
+
+test('ackNotification signs the raw error and truncates only the stored lastError', () => {
+  const at = new Date().toISOString();
+  const rawError = 'E'.repeat(300);
+  const signature = crypto.createHmac('sha256', SNAPSHOT_SECRET)
+    .update(`ackNotification\nn-1\nfailed\n${at}\n${rawError}`).digest('hex');
+  const env = setup({
+    props: { RELAY_HMAC_SECRET: SNAPSHOT_SECRET },
+    sheets: {
+      Notifications: [
+        ['id', 'eventKey', 'type', 'recordId', 'car', 'carName', 'startAt', 'status', 'attempts', 'lastError'],
+        ['n-1', 'live-1:start', 'start', 'live-1', 'vigo', 'Vigo', '2026-12-05T02:31:39.555Z', 'pending', 0, ''],
+      ],
+    },
+  });
+  const result = send(env, { action: 'ackNotification', id: 'n-1', status: 'failed', at, error: rawError, signature });
+  // The Pi signs the raw error string, so truncating before the HMAC would
+  // reject every long error forever.
+  assert.equal(result.ok, true);
+  assert.equal(result.notification.attempts, 1);
+  assert.equal(result.notification.lastError.length, 200);
+  assert.equal(result.notification.lastError, rawError.slice(0, 200));
+});
 ```
 
 Add this constant after the imports in `test/apps-script-api.test.mjs`:
@@ -344,13 +367,16 @@ function ackNotificationAction_(data) {
   var id = String(data.id || '');
   var status = String(data.status || '');
   var at = String(data.at || '');
-  var error = String(data.error || '').slice(0, 200);
   if (status !== 'sent' && status !== 'failed') throw new Error('Invalid notification status');
   var secret = scriptProperty_('RELAY_HMAC_SECRET');
   if (!secret) throw new Error('Missing RELAY_HMAC_SECRET');
   if (Math.abs(Date.now() - Date.parse(at)) > SNAPSHOT_MAX_AGE_MS_) throw new Error('Ack timestamp outside window');
-  var expected = hmacHex_('ackNotification\n' + id + '\n' + status + '\n' + at + '\n' + error, secret);
+  // The Pi signs the raw error string, so the signature must cover it untruncated.
+  // Only the stored lastError is bounded.
+  var rawError = String(data.error || '');
+  var expected = hmacHex_('ackNotification\n' + id + '\n' + status + '\n' + at + '\n' + rawError, secret);
   if (String(data.signature || '') !== expected) throw new Error('Invalid signature');
+  var error = rawError.slice(0, 200);
   var current = findNotificationById_(id);
   if (!current) throw new Error('Unknown notification');
   if (status === 'sent') {
@@ -399,7 +425,7 @@ const sources = ['Logic.gs', 'SheetRepo.gs', 'Tesla.gs', 'Rates.gs', 'Vision.gs'
 
 Run: `node --test test/apps-script-api.test.mjs --test-name-pattern "outbox|ackNotification"`
 
-Expected: 3 PASS.
+Expected: 4 PASS.
 
 - [ ] **Step 5: Commit**
 
@@ -580,7 +606,7 @@ git commit -m "feat: add adaptive start watch plan"
 
 **Interfaces:**
 - Consumes: `startWatchPlan_`, `startWatchDue_`, `chargerLiveStatus_`, `readLatestSnapshot_`, `readDriveImageBase64_`, `vlmIdentify_`, `policyAllowsRows_`, `readCarPhotos_`, `appendLog_`, `appendNotification_`
-- Produces: `startWatchTick(nowMs)` returning `{ ok, skipped?, claimed?, notification?, status? }`
+- Produces: `startWatchTick(event)` returning `{ ok, skipped?, claimed?, notification?, status? }`. The time-driven trigger calls it with an event object; any non-number argument uses `Date.now()`. Tests pass an explicit numeric now for determinism, and one test passes the trigger event object.
 
 - [ ] **Step 1: Write failing tick tests**
 
@@ -634,6 +660,50 @@ test('startWatchTick creates one live claim and one start notification', () => {
   assert.equal(records[0].source, 'live');
   assert.equal(records[0].car, 'vigo');
   assert.equal(plain(env.call('readNotifications_')).length, 1);
+});
+
+test('startWatchTick accepts the time-driven trigger event object', () => {
+  // Apps Script calls a time-driven handler with an event object, not a number.
+  // The object must never reach `new Date(...)`; the numeric now path is used.
+  const { env } = tickEnv();
+  const result = plain(env.call('startWatchTick', { triggerUid: 't-1', authMode: 'FULL' }));
+  assert.equal(result.ok, true);
+  assert.equal(result.claimed, true);
+  assert.equal(result.notification.type, 'start');
+  const checkedAt = Date.parse(env.props.START_WATCH_LAST_CHECK_AT);
+  assert.equal(Number.isNaN(checkedAt), false);
+  assert.ok(Math.abs(Date.now() - checkedAt) < 60000);
+});
+
+test('startWatchTick retries the start row after a notification append failure', () => {
+  const { env } = tickEnv();
+  const appendNotification = env.context.appendNotification_;
+  let failures = 0;
+  env.context.appendNotification_ = (event) => {
+    if (failures === 0) {
+      failures += 1;
+      throw new Error('Notifications sheet unavailable');
+    }
+    return appendNotification(event);
+  };
+  assert.throws(
+    () => env.call('startWatchTick', Date.parse('2026-12-05T01:31:30.000Z')),
+    /Notifications sheet unavailable/,
+  );
+  // The live claim exists, but the episode stays retryable so the start row is
+  // not lost; without clearing START_WATCH_ATTEMPTED the end gate would also
+  // suppress the end row for this session.
+  const claimed = plain(env.call('readLog_'));
+  assert.equal(claimed.length, 1);
+  assert.equal(env.props.START_WATCH_ATTEMPTED, undefined);
+  assert.equal(plain(env.call('readNotifications_')).length, 0);
+
+  const retry = plain(env.call('startWatchTick', Date.parse('2026-12-05T01:32:30.000Z')));
+  assert.equal(retry.claimed, true);
+  assert.equal(retry.claim.id, claimed[0].id);
+  const notifications = plain(env.call('readNotifications_'));
+  assert.equal(notifications.length, 1);
+  assert.equal(notifications[0].eventKey, claimed[0].id + ':start');
 });
 
 test('startWatchTick is idempotent for the same charging episode', () => {
@@ -716,8 +786,8 @@ function startWatchClaim_(match, snapshot, nowMs) {
   return claim;
 }
 
-function startWatchTick(nowMs) {
-  var now = nowMs || Date.now();
+function startWatchTick(event) {
+  var now = typeof event === 'number' ? event : Date.now();
   var props = PropertiesService.getScriptProperties();
   var plan = null;
   try { plan = JSON.parse(props.getProperty('START_WATCH_PLAN') || 'null'); } catch (error) { plan = null; }
@@ -773,15 +843,25 @@ function startWatchTick(nowMs) {
   var claim = withScriptLock_(function () {
     var created = startWatchClaim_(match, snapshot, now);
     if (!created) return null;
-    var notification = appendNotification_({
-      eventKey: created.id + ':start',
-      type: 'start',
-      recordId: created.id,
-      car: created.car,
-      carName: (findCar_(created.car) || {}).name || created.car,
-      startAt: created.startAt,
-      status: 'pending',
-    });
+    var notification;
+    try {
+      notification = appendNotification_({
+        eventKey: created.id + ':start',
+        type: 'start',
+        recordId: created.id,
+        car: created.car,
+        carName: (findCar_(created.car) || {}).name || created.car,
+        startAt: created.startAt,
+        status: 'pending',
+      });
+    } catch (error) {
+      // The live claim is already written, so retry the start row on the next
+      // tick instead of losing it (and with it the end row): clearing the
+      // attempt lets the existing-claim path recreate it, and the eventKey
+      // dedupe keeps a partially written row from duplicating.
+      props.deleteProperty('START_WATCH_ATTEMPTED');
+      throw error;
+    }
     return { claim: created, notification: notification };
   });
   if (!claim) return { ok: true, skipped: 'existing_claim' };
@@ -793,7 +873,7 @@ function startWatchTick(nowMs) {
 
 Run: `node --test test/apps-script-startwatch.test.mjs --test-name-pattern "startWatchTick"`
 
-Expected: 4 PASS.
+Expected: 6 PASS (the event-object contract and the notification-append retry are part of this task).
 
 - [ ] **Step 5: Commit**
 
@@ -1881,7 +1961,7 @@ No TBD/TODO placeholders remain. The plan contains exact paths, signatures, comm
 ### Type consistency
 
 - Event fields match between `SheetRepo.gs`, `StartWatch.gs`, `poller.mjs`, and `messages.mjs`.
-- `startWatchTick(nowMs)` is used in tests and called without arguments by the trigger.
+- `startWatchTick(event)` is called by the trigger with an event object (it falls back to `Date.now()` for any non-number argument); tests pass either an explicit numeric now or the event object.
 - `startWatchPlan_` returns the same `highHours`, `highMinutes`, and `lowMinutes` fields used by `startWatchDue_`.
 - `outbox`/`ackNotification` canonical strings match between `StartWatch.gs` and `outbox-client.mjs`.
 - `sendToConfiguredGroup()` is the only sender call site.

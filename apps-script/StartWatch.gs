@@ -20,13 +20,16 @@ function ackNotificationAction_(data) {
   var id = String(data.id || '');
   var status = String(data.status || '');
   var at = String(data.at || '');
-  var error = String(data.error || '').slice(0, 200);
   if (status !== 'sent' && status !== 'failed') throw new Error('Invalid notification status');
   var secret = scriptProperty_('RELAY_HMAC_SECRET');
   if (!secret) throw new Error('Missing RELAY_HMAC_SECRET');
   if (Math.abs(Date.now() - Date.parse(at)) > SNAPSHOT_MAX_AGE_MS_) throw new Error('Ack timestamp outside window');
-  var expected = hmacHex_('ackNotification\n' + id + '\n' + status + '\n' + at + '\n' + error, secret);
+  // The Pi signs the raw error string, so the signature must cover it untruncated.
+  // Only the stored lastError is bounded.
+  var rawError = String(data.error || '');
+  var expected = hmacHex_('ackNotification\n' + id + '\n' + status + '\n' + at + '\n' + rawError, secret);
   if (String(data.signature || '') !== expected) throw new Error('Invalid signature');
+  var error = rawError.slice(0, 200);
   var current = findNotificationById_(id);
   if (!current) throw new Error('Unknown notification');
   if (status === 'sent') {
@@ -204,8 +207,11 @@ function enqueueEndNotification_(record) {
   });
 }
 
-function startWatchTick(nowMs) {
-  var now = nowMs || Date.now();
+// The time-driven trigger passes an event object, not a number. Any non-number
+// argument falls back to the current time so the event object never reaches
+// `new Date(...)` (which would throw "Invalid time value" on every tick).
+function startWatchTick(event) {
+  var now = typeof event === 'number' ? event : Date.now();
   var props = PropertiesService.getScriptProperties();
   var plan = null;
   try { plan = JSON.parse(props.getProperty('START_WATCH_PLAN') || 'null'); } catch (error) { plan = null; }
@@ -263,15 +269,25 @@ function startWatchTick(nowMs) {
   var claim = withScriptLock_(function () {
     var created = startWatchClaim_(match, snapshot, now);
     if (!created) return null;
-    var notification = appendNotification_({
-      eventKey: created.id + ':start',
-      type: 'start',
-      recordId: created.id,
-      car: created.car,
-      carName: (findCar_(created.car) || {}).name || created.car,
-      startAt: created.startAt,
-      status: 'pending',
-    });
+    var notification;
+    try {
+      notification = appendNotification_({
+        eventKey: created.id + ':start',
+        type: 'start',
+        recordId: created.id,
+        car: created.car,
+        carName: (findCar_(created.car) || {}).name || created.car,
+        startAt: created.startAt,
+        status: 'pending',
+      });
+    } catch (error) {
+      // The live claim is already written, so retry the start row on the next
+      // tick instead of losing it (and with it the end row): clearing the
+      // attempt lets the existing-claim path recreate it, and the eventKey
+      // dedupe keeps a partially written row from duplicating.
+      props.deleteProperty('START_WATCH_ATTEMPTED');
+      throw error;
+    }
     return { claim: created, notification: notification };
   });
   if (!claim) return { ok: true, skipped: 'existing_claim', claimed: false };
