@@ -174,6 +174,36 @@ function startWatchClaim_(match, snapshot, nowMs) {
   return claim;
 }
 
+// End notifications are only queued for records that already announced a start,
+// so a session assigned after completion never produces an end-only message.
+function notificationCost_(record, rates) {
+  if (!record || record.kWh === null || record.kWh === undefined) return null;
+  var rate = selectRateRow_(hkMonth_(record.teslaStartAt || record.startAt), rates);
+  if (!rate) return null;
+  var offRate = Number(rate.basicOffPeak) + Number(rate.fuelAdjustment) - Number(rate.rebate);
+  var peakRate = Number(rate.basicPeak) + Number(rate.fuelAdjustment) - Number(rate.rebate);
+  return (Number(record.offPeakKWh || 0) * offRate + Number(record.peakKWh || 0) * peakRate) / 100;
+}
+
+function enqueueEndNotification_(record) {
+  if (!record || !record.id || record.kWh === null || record.kWh === undefined) return null;
+  if (!findNotificationByEventKey_(record.id + ':start')) return null;
+  var existing = findNotificationByEventKey_(record.id + ':end');
+  if (existing) return existing;
+  var car = findCar_(record.car);
+  return appendNotification_({
+    eventKey: record.id + ':end',
+    type: 'end',
+    recordId: record.id,
+    car: record.car,
+    carName: (car && car.name) || record.car,
+    startAt: record.teslaStartAt || record.startAt,
+    kWh: record.kWh,
+    cost: notificationCost_(record, readRates_()),
+    status: 'pending',
+  });
+}
+
 function startWatchTick(nowMs) {
   var now = nowMs || Date.now();
   var props = PropertiesService.getScriptProperties();

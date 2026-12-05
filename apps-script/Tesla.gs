@@ -477,6 +477,7 @@ function syncApply_(sessions, nowIso) {
           source: 'tesla+live',
         });
         if (liveFilled) {
+          enqueueEndNotification_(liveFilled);
           knownKeys[session.teslaKey] = true;
           var liveIndex = liveRows.indexOf(liveClaim);
           if (liveIndex >= 0) liveRows.splice(liveIndex, 1);
