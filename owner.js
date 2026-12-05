@@ -6,7 +6,7 @@ import {
   filterByPeriod,
   monthKey,
   monthsWithRecords,
-  familyStartUrl,
+  familyPageUrl,
   summarizeRecords,
   toCsv,
 } from './logic.js';
@@ -573,7 +573,7 @@ export function initOwner({ apiUrl }) {
     qrButton.addEventListener('click', () => {
       qrBox.hidden = !qrBox.hidden;
       if (qrBox.hidden || qrBox.dataset.ready) return;
-      const qr = makeQr(familyStartUrl(url.toString(), car.id));
+      const qr = makeQr(familyPageUrl(url.toString(), car.id));
       if (!qr) {
         qrBox.textContent = '未能產生 QR。';
         return;
@@ -583,7 +583,7 @@ export function initOwner({ apiUrl }) {
       holder.innerHTML = qr.svg;
       const hint = document.createElement('p');
       hint.className = 'hint';
-      hint.textContent = '掃描即開始充電；貼喺充電樁或車旁。';
+      hint.textContent = '掃描即開啟你嘅充電紀錄；貼喺充電樁或車旁。';
       const download = document.createElement('a');
       download.href = qr.png;
       download.download = `ev-charge-qr-${car.id}.gif`;

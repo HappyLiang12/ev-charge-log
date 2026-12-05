@@ -15,7 +15,7 @@ import {
   normalizeRecords,
   normalizeRates,
   sourceUrls,
-  familyStartUrl,
+  familyPageUrl,
   parseChargerStatus,
   costForKwh,
   normalizeCars,
@@ -37,11 +37,8 @@ import {
   summarizeRecords,
   csvEscape,
   toCsv,
-  isRecentDuplicate,
-  dropSyncedPending,
   readStored,
   writeStored,
-  migrateLegacyPending,
 } from '../logic.js';
 
 const iso = (value) => new Date(value).toISOString();
@@ -127,7 +124,6 @@ test('Hong Kong formatting and month keys ignore the device timezone', () => {
 test('storageKeys are per car and the rates key is shared', () => {
   assert.deepEqual(storageKeys('model3'), {
     cache: 'ev-charge-log.cache.v2.model3',
-    pending: 'ev-charge-log.pending.v2.model3',
   });
   assert.equal(RATES_KEY, 'ev-charge-log.rates.v1');
 });
@@ -209,10 +205,10 @@ test('sourceUrls splits valid URLs and drops duplicates', () => {
   assert.deepEqual(sourceUrls(''), []);
 });
 
-test('familyStartUrl builds the QR auto-start URL', () => {
+test('familyPageUrl builds a plain car URL', () => {
   assert.equal(
-    familyStartUrl('https://example.test/ev-charge-log/?owner=1', 'model3'),
-    'https://example.test/ev-charge-log/?car=model3&start=1',
+    familyPageUrl('https://example.test/ev-charge-log/?owner=1', 'model3'),
+    'https://example.test/ev-charge-log/?car=model3',
   );
 });
 
@@ -358,34 +354,6 @@ test('csvEscape quotes commas, quotes, and newlines and neutralizes formulas', (
   assert.equal(csvEscape('+1'), "'+1");
   assert.equal(csvEscape('-1'), "'-1");
   assert.equal(csvEscape('@cmd'), "'@cmd");
-});
-
-test('migrateLegacyPending copies v1 pending records to the car manual queue', () => {
-  const migrated = migrateLegacyPending([{ id: 'old-1', startAt: base }], 'model3');
-  assert.deepEqual(migrated, [record({
-    id: 'old-1',
-    car: 'model3',
-    source: 'manual',
-    kWh: null,
-    durationSec: null,
-    teslaStartAt: null,
-    teslaEndAt: null,
-    peakKWh: null,
-    offPeakKWh: null,
-    teslaKey: null,
-  })]);
-  assert.deepEqual(migrateLegacyPending(null, 'model3'), []);
-  assert.deepEqual(migrateLegacyPending([{ id: 'bad id', startAt: base }], 'model3'), []);
-});
-
-test('isRecentDuplicate and dropSyncedPending keep their existing behavior', () => {
-  const at = Date.parse(base);
-  assert.equal(isRecentDuplicate(base, at + 1500), true);
-  assert.equal(isRecentDuplicate(base, at + 2000), false);
-  assert.equal(isRecentDuplicate(null, at), false);
-  const a = record({ id: 'a' });
-  const b = record({ id: 'b' });
-  assert.deepEqual(dropSyncedPending([a, b], [a]).map((r) => r.id), ['b']);
 });
 
 test('readStored and writeStored handle storage failures and corruption', () => {

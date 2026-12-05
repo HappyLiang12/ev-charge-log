@@ -2,7 +2,6 @@ import {
   RATES_KEY,
   storageKeys,
   formatHkDate,
-  formatHkTime,
   formatHkTime12,
   sessionEndIso,
   formatHkWeekday,
@@ -19,16 +18,12 @@ import {
   computeCost,
   summarizeRecords,
   toCsv,
-  isRecentDuplicate,
-  dropSyncedPending,
   readStored,
   writeStored,
-  migrateLegacyPending,
 } from './logic.js';
 import {
   fetchFamilyData,
   fetchLatestSnapshotImage,
-  postRecord,
   deleteRecord,
   syncTesla,
   claimSession,
@@ -52,7 +47,7 @@ function periodLabel(value, bills) {
   return `${year} 年 ${Number(month)} 月`;
 }
 
-export function initFamily({ apiUrl, carId, autoStart = false }) {
+export function initFamily({ apiUrl, carId }) {
   const storage = (() => {
     try {
       return window.localStorage;
@@ -62,20 +57,15 @@ export function initFamily({ apiUrl, carId, autoStart = false }) {
   })();
   const keys = storageKeys(carId);
   const cached = readStored(storage, keys.cache);
-  const queued = readStored(storage, keys.pending);
   const cachedRates = readStored(storage, RATES_KEY);
-  const legacyPending = readStored(storage, 'ev-charge-log.pending.v1');
   if (cached.corrupt) storage?.removeItem(keys.cache);
-  if (queued.corrupt) storage?.removeItem(keys.pending);
   if (cachedRates.corrupt) storage?.removeItem(RATES_KEY);
-  if (legacyPending.corrupt) storage?.removeItem('ev-charge-log.pending.v1');
 
   const state = {
     car: { id: carId, name: carId, active: true },
     cars: [],
     coverage: null,
     server: normalizeRecords(cached.value),
-    pending: normalizeRecords(queued.value),
     rates: normalizeRates(cachedRates.value),
     bills: [],
     unassigned: [],
@@ -90,8 +80,6 @@ export function initFamily({ apiUrl, carId, autoStart = false }) {
     connecting: Boolean(apiUrl),
     syncing: false,
     recentLimit: 5,
-    starting: false,
-    autoStarted: false,
     claiming: new Set(),
     deleting: new Set(),
     reassigning: new Set(),
@@ -104,10 +92,8 @@ export function initFamily({ apiUrl, carId, autoStart = false }) {
   let renderedSnapshotId = '';
 
   const els = {
-    startBtn: byId('startBtn'),
     startHint: byId('familyStartHint'),
     startHintText: byId('familyStartHintText'),
-    startCancel: byId('familyStartCancel'),
     errorBanner: byId('familyError'),
     errorText: byId('familyErrorText'),
     errorRetry: byId('familyErrorRetry'),
@@ -145,21 +131,7 @@ export function initFamily({ apiUrl, carId, autoStart = false }) {
 
   function persist() {
     writeStored(storage, keys.cache, state.server);
-    writeStored(storage, keys.pending, state.pending);
     writeStored(storage, RATES_KEY, state.rates);
-  }
-
-  if (state.pending.length === 0) {
-    const migrated = migrateLegacyPending(legacyPending.value, carId);
-    if (migrated.length > 0) {
-      state.pending = migrated;
-      persist();
-      try {
-        storage?.removeItem('ev-charge-log.pending.v1');
-      } catch {
-        // ignore storage failures
-      }
-    }
   }
 
   function rateFor(record) {
@@ -185,7 +157,7 @@ export function initFamily({ apiUrl, carId, autoStart = false }) {
 
   function pendingStartRecord(records) {
     return records.find((record) => (
-      record.car === carId && (record.source === 'manual' || record.source === 'live')
+      record.car === carId && record.source === 'live'
         && record.kWh === null && !record.teslaKey
     )) || null;
   }
@@ -394,7 +366,7 @@ export function initFamily({ apiUrl, carId, autoStart = false }) {
           ? '錯誤'
           : state.offline
             ? '離線'
-            : state.pending.length > 0 || !state.syncedOnce
+            : !state.syncedOnce
               ? '未同步'
               : '已連接';
     setStatus(els.status, status);
@@ -402,9 +374,8 @@ export function initFamily({ apiUrl, carId, autoStart = false }) {
     els.errorText.textContent = state.loadError || '';
     els.updatedAt.textContent = state.updatedAt ? `資料更新於 ${formatHkTime12(state.updatedAt)}` : '';
     setBusy(els.syncNow, state.syncing || !apiUrl, '更新中…', '更新');
-    const records = mergeRecords(state.server, state.pending);
-    const pendingStart = pendingStartRecord(records);
-    updateStartButton(pendingStart);
+    const records = state.server;
+    renderLiveClaimStatus();
 
     const bills = state.bills;
     const months = monthsWithRecords(records);
@@ -454,7 +425,7 @@ export function initFamily({ apiUrl, carId, autoStart = false }) {
       els.empty.textContent = '載入中…';
     } else {
       els.empty.hidden = records.length > 0;
-      els.empty.textContent = apiUrl ? '未有紀錄。' : '未設定 Google Sheet；紀錄只會存喺呢部機。';
+      els.empty.textContent = apiUrl ? '未有紀錄。' : '未設定 Google Sheet；未能載入紀錄。';
     }
 
     const recentUnassigned = recentRecords(state.unassigned, 30);
@@ -473,23 +444,6 @@ export function initFamily({ apiUrl, carId, autoStart = false }) {
     }
   }
 
-  async function retryPending() {
-    if (!apiUrl || state.pending.length === 0) return;
-    let changed = false;
-    for (const record of [...state.pending]) {
-      try {
-        await postRecord(apiUrl, record, carId);
-        state.pending = state.pending.filter((row) => row.id !== record.id);
-        state.server = [record, ...state.server];
-        changed = true;
-      } catch {
-        state.offline = true;
-        break;
-      }
-    }
-    if (changed) persist();
-  }
-
   async function fetchData() {
     const data = await fetchFamilyData(apiUrl, carId);
     if (data.car.active === false) throw new Error('inactive car');
@@ -500,13 +454,11 @@ export function initFamily({ apiUrl, carId, autoStart = false }) {
     state.rates = data.rates;
     state.bills = normalizeBillShares(data.bills);
     state.unassigned = mergeRecords(data.unassigned, []);
-    state.pending = dropSyncedPending(state.pending, state.server);
     state.offline = false;
     state.updatedAt = new Date().toISOString();
     state.lastFetchAt = Date.now();
     state.loadError = '';
     state.syncedOnce = true;
-    await retryPending();
     persist();
     render();
   }
@@ -529,45 +481,19 @@ export function initFamily({ apiUrl, carId, autoStart = false }) {
     }
   }
 
-  function updateStartButton(pendingStart) {
-    const pending = pendingStart !== undefined
-      ? pendingStart
-      : pendingStartRecord(mergeRecords(state.server, state.pending));
-    setBusy(els.startBtn, state.starting, '儲存中…', '⚡ 開始充電');
-    if (state.starting) return;
-    if (pending) {
-      const live = pending.source === 'live';
-      els.startBtn.disabled = true;
-      els.startBtn.textContent = live ? '已自動認領' : '已記錄開始時間';
-      els.startBtn.title = '';
+  function renderLiveClaimStatus() {
+    const claimed = pendingStartRecord(state.server);
+    if (claimed) {
       els.startHint.hidden = false;
-      els.startCancel.hidden = false;
-      els.startHintText.textContent = live
-        ? `${formatHkDate(pending.startAt)} ${formatHkTime12(pending.startAt)} 已自動認領（相片配對）· 充電完成後自動配對入帳 · 24 小時後失效`
-        : `${formatHkDate(pending.startAt)} ${formatHkTime12(pending.startAt)} 已記錄開始 · 充電完成後自動配對 · 24 小時後失效`;
+      els.startHintText.textContent = `${formatHkDate(claimed.startAt)} ${formatHkTime12(claimed.startAt)} 已自動認領（相片配對）· 充電完成後自動配對入帳 · 24 小時後失效`;
       return;
     }
-    if (state.connecting && state.live === null) {
-      els.startBtn.disabled = true;
-      els.startBtn.textContent = '檢查充電樁…';
-      els.startBtn.title = '';
-      return;
-    }
-    if (state.live && state.live.available && state.live.charging) {
-      els.startBtn.disabled = true;
-      els.startBtn.textContent = '充電樁充電中…';
-      els.startBtn.title = '充電樁而家充緊電；完成後會自動配對，唔需要按開始。';
-      if (state.claimError) {
-        els.startHint.hidden = false;
-        els.startCancel.hidden = true;
-        els.startHintText.textContent = `未能自動認領（${state.claimError}）；完成後可手動認領。`;
-      } else {
-        els.startHint.hidden = true;
-      }
+    if (state.claimError && state.live && state.live.available && state.live.charging) {
+      els.startHint.hidden = false;
+      els.startHintText.textContent = `未能自動認領（${state.claimError}）；完成後可手動認領。`;
       return;
     }
     els.startHint.hidden = true;
-    els.startBtn.title = '';
   }
 
   function claimErrorLabel(result) {
@@ -583,8 +509,7 @@ export function initFamily({ apiUrl, carId, autoStart = false }) {
   async function maybeClaimLive() {
     if (!apiUrl || state.claimAttempted) return;
     if (!state.syncedOnce || !state.live || !state.live.available || !state.live.charging) return;
-    const records = mergeRecords(state.server, state.pending);
-    if (pendingStartRecord(records)) return;
+    if (pendingStartRecord(state.server)) return;
     state.claimAttempted = true;
     try {
       const result = await liveClaim(apiUrl, carId);
@@ -643,7 +568,7 @@ export function initFamily({ apiUrl, carId, autoStart = false }) {
   function renderLive(live) {
     const wasCharging = state.lastLiveCharging;
     state.live = live;
-    updateStartButton();
+    renderLiveClaimStatus();
     if (!live) {
       els.livePanel.hidden = true;
       state.lastLiveCharging = false;
@@ -656,16 +581,14 @@ export function initFamily({ apiUrl, carId, autoStart = false }) {
     els.liveState.dataset.state = !live.available ? 'warn' : charging ? 'charging' : 'idle';
     els.livePower.textContent = live.available && live.powerW > 0 ? `${(live.powerW / 1000).toFixed(1)} kW` : '—';
     els.liveSample.textContent = live.sampledAt ? formatHkTime12(live.sampledAt) : '—';
-    const pending = pendingStartRecord(mergeRecords(state.server, state.pending));
+    const claimed = pendingStartRecord(state.server);
     const parts = [];
     if (!live.available) parts.push('暫時讀取唔到充電樁狀態，會自動重試。');
     else if (charging) {
-      if (pending && pending.source === 'live') {
-        parts.push(`已自動認領（${formatHkTime12(pending.startAt)}）；充電完成後會自動配對。`);
-      } else if (pending) {
-        parts.push(`手動開始（${formatHkTime12(pending.startAt)}）；完成後以 Tesla 紀錄為準。`);
+      if (claimed) {
+        parts.push(`已自動認領（${formatHkTime12(claimed.startAt)}）；充電完成後會自動配對。`);
       } else {
-        parts.push('充電樁充電中；完成後會自動配對，唔需要按開始。');
+        parts.push('充電樁充電中；完成後會自動配對。');
       }
     } else parts.push('充電樁而家未充電。');
     els.liveHint.textContent = parts.join(' ');
@@ -685,10 +608,7 @@ export function initFamily({ apiUrl, carId, autoStart = false }) {
 
   async function load() {
     render();
-    if (!apiUrl) {
-      await maybeAutoStart();
-      return;
-    }
+    if (!apiUrl) return;
     state.connecting = true;
     render();
     try {
@@ -696,87 +616,9 @@ export function initFamily({ apiUrl, carId, autoStart = false }) {
       state.connecting = false;
       render();
       void maybeClaimLive();
-      await maybeAutoStart();
     } catch (error) {
       state.connecting = false;
       state.loadError = friendlyError(error, '未能連接，請檢查網絡後重試。');
-      render();
-      await maybeAutoStart();
-    }
-  }
-
-  async function maybeAutoStart() {
-    if (!autoStart || state.autoStarted) return;
-    state.autoStarted = true;
-    // Give the first live read a moment so a QR start cannot join a session
-    // that is already charging.
-    const deadline = Date.now() + 2500;
-    while (state.live === null && Date.now() < deadline) {
-      await new Promise((resolve) => setTimeout(resolve, 100));
-    }
-    await onStart();
-    try {
-      const url = new URL(window.location.href);
-      if (url.searchParams.has('start')) {
-        url.searchParams.delete('start');
-        window.history.replaceState(null, '', url.toString());
-      }
-    } catch {
-      // History replacement is best-effort; the record is already queued or saved.
-    }
-  }
-
-  async function onStart() {
-    if (state.starting) return;
-    const startAt = new Date().toISOString();
-    const records = mergeRecords(state.server, state.pending);
-    if (pendingStartRecord(records)) {
-      showToast(els.toast, '已經記錄咗開始時間，完成配對後再開始下一次。');
-      return;
-    }
-    if (isRecentDuplicate(records[0]?.startAt, Date.now())) {
-      showToast(els.toast, '已經記錄咗，請稍等 2 秒再試。');
-      return;
-    }
-    if (state.live && state.live.available && state.live.charging) {
-      showToast(els.toast, '充電樁而家充緊電；完成後會自動配對，唔需要按開始。');
-      return;
-    }
-    const record = {
-      id: crypto.randomUUID(),
-      car: carId,
-      startAt,
-      date: formatHkDate(startAt),
-      time: formatHkTime(startAt),
-      kWh: null,
-      durationSec: null,
-      teslaStartAt: null,
-      teslaEndAt: null,
-      peakKWh: null,
-      offPeakKWh: null,
-      teslaKey: null,
-      source: 'manual',
-    };
-    state.starting = true;
-    state.pending = [record, ...state.pending];
-    persist();
-    render();
-    showToast(els.toast, '已記錄開始時間。');
-    if (!apiUrl) {
-      state.starting = false;
-      render();
-      return;
-    }
-    try {
-      await postRecord(apiUrl, record, carId);
-      state.pending = state.pending.filter((row) => row.id !== record.id);
-      state.server = [record, ...state.server];
-      persist();
-    } catch (error) {
-      state.offline = true;
-      showToast(els.toast, friendlyError(error, '已喺本機記錄；暫時未能同步，會自動重試。'));
-    } finally {
-      state.starting = false;
       render();
     }
   }
@@ -789,13 +631,11 @@ export function initFamily({ apiUrl, carId, autoStart = false }) {
     state.deleting.add(record.id);
     render();
     try {
-      const localOnly = state.pending.some((row) => row.id === record.id);
       let released = false;
-      if (apiUrl && !localOnly) {
+      if (apiUrl) {
         const result = await deleteRecord(apiUrl, record.id, { car: carId });
         released = result.released === true;
       }
-      state.pending = state.pending.filter((row) => row.id !== record.id);
       state.server = state.server.filter((row) => row.id !== record.id);
       persist();
       render();
@@ -875,7 +715,7 @@ export function initFamily({ apiUrl, carId, autoStart = false }) {
   }
 
   function onExport() {
-    const records = mergeRecords(state.server, state.pending);
+    const records = state.server;
     const value = els.monthSelect.value || 'all';
     const selected = filterByPeriod(records, value, state.bills);
     if (selected.length === 0) return;
@@ -894,7 +734,6 @@ export function initFamily({ apiUrl, carId, autoStart = false }) {
     showToast(els.toast, 'CSV 已下載。');
   }
 
-  els.startBtn.addEventListener('click', onStart);
   els.syncNow.addEventListener('click', () => { void runSync(); });
   els.more.addEventListener('click', () => {
     state.recentLimit += 5;
@@ -902,10 +741,6 @@ export function initFamily({ apiUrl, carId, autoStart = false }) {
   });
   els.exportBtn.addEventListener('click', onExport);
   els.errorRetry.addEventListener('click', () => { if (apiUrl) void load(); });
-  els.startCancel.addEventListener('click', () => {
-    const row = pendingStartRecord(mergeRecords(state.server, state.pending));
-    if (row) void onDelete(row);
-  });
   els.monthSelect.addEventListener('change', () => {
     state.monthTouched = true;
     state.selectedMonth = els.monthSelect.value;
@@ -924,17 +759,14 @@ export function initFamily({ apiUrl, carId, autoStart = false }) {
     });
   }
 
-  if (cached.corrupt || queued.corrupt) showToast(els.toast, '本機紀錄格式有誤，已忽略。');
+  if (cached.corrupt) showToast(els.toast, '本機紀錄格式有誤，已忽略。');
   if (cachedRates.corrupt) showToast(els.toast, '費率快取格式有誤，已忽略。');
   if (apiUrl) {
     startChargerLive({
       apiUrl,
-      getStartAt: () => {
-        const row = mergeRecords(state.server, state.pending).find((record) => (
-          record.source === 'manual' && record.kWh === null && !record.teslaKey
-        ));
-        return row ? row.startAt : null;
-      },
+      // The family panel only shows charger state; usage comes from server
+      // records after the session is matched, so there is no local start time.
+      getStartAt: () => null,
       getRates: () => state.rates,
       onChange: renderLive,
     });
