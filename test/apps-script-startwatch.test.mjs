@@ -31,6 +31,47 @@ test('startWatchPlan_ uses the default plan for a small sample', () => {
   assert.deepEqual(plan.highHours, [9, 21, 22, 23]);
 });
 
+test('startWatchPlan_ caps the derived high hours at six', () => {
+  const records = [];
+  for (let hour = 0; hour < 7; hour += 1) {
+    for (let i = 0; i < 10; i += 1) records.push(hkRecord(hour, `h${hour}-${i}`));
+  }
+  const env = createAppsScriptEnv({ props: { SHEET_ID: 'fake-sheet' } });
+  const plan = plain(env.call('startWatchPlan_', records, Date.parse('2026-12-05T02:00:00.000Z')));
+  // 70 starts -> threshold max(3, 70/24*1.5) = 4.375, so all seven hours qualify.
+  assert.equal(plan.sampleStarts, 70);
+  assert.deepEqual(plan.highHours, [0, 1, 2, 3, 4, 5]);
+});
+
+test('startWatchPlan_ ignores starts older than the 90-day cutoff', () => {
+  const now = Date.parse('2026-12-05T02:00:00.000Z');
+  const cutoff = now - 90 * 86400000;
+  const records = [];
+  for (let i = 0; i < 30; i += 1) {
+    records.push({ id: `old-${i}`, car: 'model3', startAt: '2026-09-05T13:00:00.000Z', source: 'tesla' });
+  }
+  records.push({ id: 'just-outside', car: 'model3', startAt: new Date(cutoff - 1).toISOString(), source: 'tesla' });
+  records.push({ id: 'on-cutoff', car: 'model3', startAt: new Date(cutoff).toISOString(), source: 'tesla' });
+  const env = createAppsScriptEnv({ props: { SHEET_ID: 'fake-sheet' } });
+  const plan = plain(env.call('startWatchPlan_', records, now));
+  // Only the record exactly on the cutoff counts; without the cutoff this would be 32 samples.
+  assert.equal(plan.sampleStarts, 1);
+  assert.deepEqual(plan.highHours, [9, 21, 22, 23]);
+});
+
+test('startWatchPlan_ excludes legacy-sourced starts', () => {
+  const records = [];
+  for (let i = 0; i < 30; i += 1) {
+    records.push({ ...hkRecord(21, `legacy-${i}`), source: 'legacy' });
+  }
+  records.push(hkRecord(9, 'tesla-1'));
+  const env = createAppsScriptEnv({ props: { SHEET_ID: 'fake-sheet' } });
+  const plan = plain(env.call('startWatchPlan_', records, Date.parse('2026-12-05T02:00:00.000Z')));
+  // Without the legacy filter this would be 31 samples with hour 21 as the only high hour.
+  assert.equal(plan.sampleStarts, 1);
+  assert.deepEqual(plan.highHours, [9, 21, 22, 23]);
+});
+
 const tickTriggers = (env) => env.context.ScriptApp.getProjectTriggers()
   .filter((trigger) => trigger.getHandlerFunction() === 'startWatchTick');
 
