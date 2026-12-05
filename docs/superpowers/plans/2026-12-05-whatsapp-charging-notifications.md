@@ -462,7 +462,8 @@ test('startWatchDue_ honors high and low intervals', () => {
   const env = createAppsScriptEnv({ props: { SHEET_ID: 'fake-sheet' } });
   const plan = { highHours: [9], highMinutes: 1, lowMinutes: 15 };
   const nine = Date.parse('2026-12-05T01:00:30.000Z'); // 09:00 HKT
-  assert.equal(env.call('startWatchDue_', plan, nine, nine - 30000), true);
+  assert.equal(env.call('startWatchDue_', plan, nine, nine - 60000), true);
+  assert.equal(env.call('startWatchDue_', plan, nine, nine - 30000), false);
   assert.equal(env.call('startWatchDue_', plan, nine, nine - 20000), false);
   const eleven = Date.parse('2026-12-05T03:00:30.000Z'); // 11:00 HKT
   assert.equal(env.call('startWatchDue_', plan, eleven, eleven - 14 * 60000), false);
