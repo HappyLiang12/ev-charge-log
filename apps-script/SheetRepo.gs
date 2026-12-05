@@ -24,6 +24,11 @@ var RATES_COLUMNS = [
   'peakStart', 'peakEnd', 'sourceUrl', 'fetchedAt', 'manualOverride',
   LOCAL_STAMP_COLUMN,
 ];
+var NOTIFICATIONS_COLUMNS = [
+  'id', 'eventKey', 'type', 'recordId', 'car', 'carName', 'startAt',
+  'kWh', 'cost', 'status', 'attempts', 'lastError', 'createdAt', 'sentAt',
+  LOCAL_STAMP_COLUMN,
+];
 
 function sheetId_() {
   var id = PropertiesService.getScriptProperties().getProperty('SHEET_ID');
@@ -847,6 +852,89 @@ function appendIgnoredTeslaKey_(teslaKey, actor) {
   return true;
 }
 
+function normalizeNotificationRow_(row) {
+  return {
+    id: String(row.id || '').trim(),
+    eventKey: String(row.eventKey || '').trim(),
+    type: String(row.type || '').trim(),
+    recordId: String(row.recordId || '').trim(),
+    car: String(row.car || '').trim(),
+    carName: String(row.carName || '').trim(),
+    startAt: isoValue_(row.startAt) || '',
+    kWh: numberOrNull_(row.kWh),
+    cost: numberOrNull_(row.cost),
+    status: String(row.status || 'pending').trim(),
+    attempts: Number(row.attempts) || 0,
+    lastError: String(row.lastError || '').trim(),
+    createdAt: isoValue_(row.createdAt) || '',
+    sentAt: isoValue_(row.sentAt) || '',
+  };
+}
+
+function readNotifications_() {
+  var sheet = sheetNamed_(openSpreadsheet_(), 'Notifications', NOTIFICATIONS_COLUMNS);
+  return readObjects_(sheet, NOTIFICATIONS_COLUMNS).map(normalizeNotificationRow_);
+}
+
+function findNotificationByEventKey_(eventKey) {
+  var rows = readNotifications_();
+  for (var i = 0; i < rows.length; i += 1) {
+    if (rows[i].eventKey === String(eventKey)) return rows[i];
+  }
+  return null;
+}
+
+function appendNotification_(event) {
+  var existing = findNotificationByEventKey_(event.eventKey);
+  if (existing) return existing;
+  var sheet = sheetNamed_(openSpreadsheet_(), 'Notifications', NOTIFICATIONS_COLUMNS);
+  var createdAt = event.createdAt || new Date().toISOString();
+  var row = {
+    id: event.id || 'n-' + Date.now() + '-' + Math.floor(Math.random() * 100000),
+    eventKey: event.eventKey,
+    type: event.type,
+    recordId: event.recordId,
+    car: event.car,
+    carName: event.carName || event.car,
+    startAt: event.startAt,
+    kWh: event.kWh,
+    cost: event.cost,
+    status: event.status || 'pending',
+    attempts: event.attempts || 0,
+    lastError: event.lastError || '',
+    createdAt: createdAt,
+    sentAt: event.sentAt || '',
+  };
+  row[LOCAL_STAMP_COLUMN] = hkStamp_(createdAt);
+  sheet.appendRow(headerRow_(sheet).map(function (column) {
+    var value = row[column];
+    return value === undefined || value === null ? '' : value;
+  }));
+  return normalizeNotificationRow_(row);
+}
+
+function updateNotification_(id, patch) {
+  var sheet = sheetNamed_(openSpreadsheet_(), 'Notifications', NOTIFICATIONS_COLUMNS);
+  var values = sheet.getDataRange().getValues();
+  if (!values.length) return null;
+  var header = values[0].map(function (value) { return String(value || '').trim(); });
+  var idCol = header.indexOf('id');
+  if (idCol === -1) return null;
+  for (var i = 1; i < values.length; i += 1) {
+    if (String(values[i][idCol] || '') !== String(id)) continue;
+    var current = {};
+    for (var j = 0; j < header.length; j += 1) current[header[j]] = values[i][j];
+    for (var key in patch) {
+      if (Object.prototype.hasOwnProperty.call(patch, key)) current[key] = patch[key];
+    }
+    sheet.getRange(i + 1, 1, 1, header.length).setValues([
+      header.map(function (column) { return current[column] === undefined || current[column] === null ? '' : current[column]; }),
+    ]);
+    return normalizeNotificationRow_(current);
+  }
+  return null;
+}
+
 var CONFIG_COLUMNS = ['key', 'value', 'updatedAt', 'notes'];
 var CONFIG_DEFAULTS = {
   'relay.enabled': 'true',
@@ -868,6 +956,7 @@ var CONFIG_DEFAULTS = {
   'vision.vlmModel': '',
   'policy.minSamples': '5',
   'policy.minPrecision': '0.9',
+  'waBot.enabled': 'false',
 };
 
 function readConfigMap_() {
