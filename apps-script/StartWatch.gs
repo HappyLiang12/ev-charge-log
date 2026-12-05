@@ -129,13 +129,16 @@ function startWatchResetEpisode_() {
   props.deleteProperty('START_WATCH_ATTEMPTED');
 }
 
-// Only evidence-backed matches return matched: a unique plate, or a VLM result
-// that used reference photos and passes the feedback policy gate.
-function startWatchMatch_(image, plan, snapshot) {
-  var plate = plateIdentify_(image, plan.plates);
-  if (plate.status === 'matched') return plate;
+// StartWatch identifies with the DeepSeek VLM directly: the charger-slot crop
+// does not reliably contain a plate, so plate OCR is intentionally skipped.
+// Only an evidence-backed VLM match counts: the result must have attached
+// reference photos and pass the feedback precision gate.
+function startWatchMatch_(image, plan) {
   var vlm = vlmIdentify_(image, plan.cars, plan.minConfidence, plan.vlmModel, plan.photos, plan.lighting);
-  if (vlm.status !== 'matched' || !vlm.usedReferences) return vlm;
+  if (vlm.status !== 'matched' || !vlm.car) return vlm;
+  if (!vlm.usedReferences) {
+    return { engine: 'vlm', car: '', confidence: vlm.confidence, plate: '', status: 'unknown', reason: 'no reference match' };
+  }
   if (!policyAllowsRows_(plan.feedback, plan.policy.minSamples, plan.policy.minPrecision, 'vlm', vlm.car, plan.lighting)) {
     return { engine: 'vlm', car: '', confidence: vlm.confidence, plate: '', status: 'unknown', reason: 'policy gate' };
   }
@@ -196,15 +199,21 @@ function startWatchTick(nowMs) {
   }
   if (props.getProperty('START_WATCH_ATTEMPTED') === 'true') return { ok: true, skipped: 'attempted', claimed: false };
 
+  // vision.engine=off is the only disable: no image read, no VLM, no claim, no
+  // notification. Any other value drives the VLM directly (never plate OCR).
+  var config = readConfigMap_().values;
+  var engine = String(configRaw_(config, 'vision.engine', 'plate') || 'plate').toLowerCase();
+  if (engine === 'off') {
+    props.setProperty('START_WATCH_ATTEMPTED', 'true');
+    return { ok: true, skipped: 'vision_off', claimed: false };
+  }
   var snapshot = readLatestSnapshot_();
   if (!snapshot) {
     props.setProperty('START_WATCH_ATTEMPTED', 'true');
     return { ok: true, skipped: 'no_snapshot', claimed: false };
   }
   var image = readDriveImageBase64_(snapshot.driveFileId);
-  var config = readConfigMap_().values;
   var planForMatch = {
-    plates: readPlates_(),
     cars: readCars_(),
     photos: readCarPhotos_(),
     feedback: readFeedback_(),
@@ -216,7 +225,7 @@ function startWatchTick(nowMs) {
       minPrecision: configNumber_(config, 'policy.minPrecision', 0.9, 0.5, 0.99),
     },
   };
-  var match = startWatchMatch_(image, planForMatch, snapshot);
+  var match = startWatchMatch_(image, planForMatch);
   props.setProperty('START_WATCH_ATTEMPTED', 'true');
   if (match.status !== 'matched' || !match.car) {
     return { ok: true, skipped: 'unknown', status: match.status, claimed: false };
