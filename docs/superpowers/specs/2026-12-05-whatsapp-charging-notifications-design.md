@@ -165,6 +165,13 @@ Rules:
 - Late claim/assign of an already-completed unassigned session writes no end event.
 - Sent and failed rows are retained for 30 days for audit; stale unsent rows older than 24 hours are marked `skipped`.
 
+Pi cannot read the Sheet directly. Apps Script exposes two HMAC-signed actions using the existing `RELAY_HMAC_SECRET`:
+
+- `outbox` signs `outbox\n<at>`, returns pending notifications (ordered by creation time) and `waBot.enabled`.
+- `ackNotification` signs `ackNotification\n<id>\n<status>\n<at>\n<error>`, marks `sent` or records a failed attempt. The server keeps the row pending until `attempts` reaches 3, then marks it `failed`.
+
+These actions are not family APIs. They reject a missing/invalid signature or a timestamp outside the existing 10-minute window.
+
 ## 8. Pi WhatsApp Sender
 
 New systemd service on the Pi: `ev-wa-bot`.
@@ -172,10 +179,10 @@ New systemd service on the Pi: `ev-wa-bot`.
 - Node.js with Baileys v7.
 - Auth state under `/var/lib/ev-wa-bot` with restrictive permissions.
 - The bot joins the existing family WhatsApp group; group JID is local configuration, not frontend config.
-- Polls `Notifications` every 30–60 seconds.
+- Polls the signed `outbox` action every 30–60 seconds, not the Sheet directly.
 - Sends pending events in creation order.
-- Marks `sent`, increments `attempts`, and records `lastError` on failure.
-- Retries at most three times with backoff; then marks `failed`.
+- Marks `sent` or records a failed attempt through the signed `ackNotification` action.
+- Retries at most three times with backoff; then the server marks `failed`.
 - Kill switch: `waBot.enabled=false` in `Config` plus `systemctl stop ev-wa-bot`.
 - If the bot is offline, rows remain pending; on restart it sends pending rows that are not stale.
 
@@ -274,6 +281,7 @@ The 1-minute trigger runs 1,440 times/day, but most ticks exit after reading the
 - Baileys with the main WhatsApp number carries a ban risk that can affect the owner's personal account; this is accepted for the MVP.
 - Auth state, credentials, and group JID stay on the Pi; no secrets in the Sheet, repo, or frontend.
 - `startWatchTick` is internal Apps Script, so it has no public endpoint and no HMAC surface.
+- The Pi outbox reads/acks use HMAC with the existing `RELAY_HMAC_SECRET`; family clients cannot read notification rows.
 - The existing unauthenticated Apps Script API remains an accepted capability-URL trade-off.
 - Group messages contain only car name, time, kWh, and cost.
 - The kill switch must be documented and tested before enabling the bot.
@@ -288,6 +296,7 @@ The 1-minute trigger runs 1,440 times/day, but most ticks exit after reading the
 - Identification: plate match, VLM reference match, low confidence, text-only VLM rejection, provider error.
 - Auto-claim: one live claim, no duplicate on repeated tick, existing claim skip.
 - Outbox: start event after claim, no start on failure, no end without start, unique eventKey.
+- Outbox API: valid signature returns pending rows; invalid/expired signature is rejected; ack marks sent or increments attempts; third failure marks failed.
 - Manual start removal: `append` rejected, QR has no `start=1`, legacy manual rows still read.
 
 ### Pi tests
