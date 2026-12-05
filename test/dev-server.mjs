@@ -55,21 +55,6 @@ const records = [
     teslaKey: 'mock:unassigned',
     source: 'tesla',
   },
-  {
-    id: 'seed-pending',
-    car: 'model3',
-    startAt: new Date(Date.now() - 20 * 60 * 1000).toISOString(),
-    date: '',
-    time: '',
-    kWh: null,
-    durationSec: null,
-    teslaStartAt: null,
-    teslaEndAt: null,
-    peakKWh: null,
-    offPeakKWh: null,
-    teslaKey: null,
-    source: 'manual',
-  },
 ];
 const bills = [];
 const types = {
@@ -93,19 +78,6 @@ function findCar(id) {
   return cars.find((car) => car.id === id);
 }
 
-function splitMock(startAt, durationSec, kwh) {
-  const start = Date.parse(startAt);
-  const end = start + durationSec * 1000;
-  const hkStart = new Date(start + 8 * 3600 * 1000);
-  const hkEnd = new Date(end + 8 * 3600 * 1000);
-  const startMinutes = hkStart.getUTCHours() * 60 + hkStart.getUTCMinutes();
-  const endMinutes = hkEnd.getUTCHours() * 60 + hkEnd.getUTCMinutes();
-  const peakSeconds = Math.max(0, Math.min(endMinutes, 23 * 60) - Math.max(startMinutes, 16 * 60)) * 60;
-  const total = Math.max(1, durationSec);
-  const peakKWh = Math.round((kwh * Math.min(peakSeconds, total) / total) * 1e6) / 1e6;
-  return { peakKWh, offPeakKWh: Math.round((kwh - peakKWh) * 1e6) / 1e6 };
-}
-
 function matchPending(car) {
   const pending = [...records].reverse().find((record) => (
     record.car === car.id && record.source === 'manual' && record.kWh === null
@@ -116,15 +88,9 @@ function matchPending(car) {
   pending.durationSec = 7200;
   pending.teslaStartAt = pending.startAt;
   pending.teslaEndAt = new Date(start + 7200000).toISOString();
-  if (pending.id === 'seed-pending') {
-    const split = splitMock(pending.startAt, 7200, 20);
-    pending.peakKWh = split.peakKWh;
-    pending.offPeakKWh = split.offPeakKWh;
-  } else {
-    // The family smoke uses a fixed 10/10 split so the expected cost is stable at any run time.
-    pending.peakKWh = 10;
-    pending.offPeakKWh = 10;
-  }
+  // The family smoke uses a fixed 10/10 split so the expected cost is stable at any run time.
+  pending.peakKWh = 10;
+  pending.offPeakKWh = 10;
   pending.teslaKey = `mock:${pending.id}`;
   pending.source = 'tesla+manual';
   return true;
@@ -205,28 +171,7 @@ const server = http.createServer(async (req, res) => {
       } catch {
         return fail(res, 400, 'Invalid payload');
       }
-      const action = String(data.action || 'append');
-      if (action === 'append') {
-        if (!data.id || !findCar(data.car) || !data.startAt) return fail(res, 400, 'Invalid record');
-        if (!records.some((record) => record.id === data.id)) {
-          records.push({
-            id: data.id,
-            car: data.car,
-            startAt: data.startAt,
-            date: data.date,
-            time: data.time,
-            kWh: null,
-            durationSec: null,
-            teslaStartAt: null,
-            teslaEndAt: null,
-            peakKWh: null,
-            offPeakKWh: null,
-            teslaKey: null,
-            source: 'manual',
-          });
-        }
-        return sendJson(res, 200, { ok: true });
-      }
+      const action = String(data.action || '');
       if (action === 'delete') {
         const car = findCar(data.car);
         if (!car) return fail(res, 404, 'Unknown car');
@@ -297,7 +242,8 @@ const server = http.createServer(async (req, res) => {
         else bills[index] = saved;
         return sendJson(res, 200, { ok: true, bill: saved });
       }
-      return fail(res, 400, 'Invalid action');
+      // The backend answers unknown or missing actions with HTTP 200 and { ok: false }.
+      return sendJson(res, 200, { ok: false, error: 'Invalid action' });
     }
   }
 
