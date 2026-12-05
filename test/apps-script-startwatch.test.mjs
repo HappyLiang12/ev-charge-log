@@ -126,3 +126,76 @@ test('startWatchDue_ honors high and low intervals', () => {
   assert.equal(env.call('startWatchDue_', plan, eleven, eleven - 14 * 60000), false);
   assert.equal(env.call('startWatchDue_', plan, eleven, eleven - 16 * 60000), true);
 });
+
+function tickEnv({ charging = true, vision = 'unknown', vlm = null } = {}) {
+  let visionCalls = 0;
+  let vlmCalls = 0;
+  const env = createAppsScriptEnv({
+    props: { SHEET_ID: 'fake-sheet', TESLA_SITE_ID: 'site-1', RELAY_HMAC_SECRET: 'secret', CLOUD_VISION_API_KEY: 'key', DEEPSEEK_API_KEY: 'key' },
+    sheets: {
+      Config: [
+        ['key', 'value', 'updatedAt', 'notes'],
+        ['vision.engine', 'plate+vlm', '', ''],
+        ['vision.vlmModel', 'deepseek-flash', '', ''],
+        ['vision.minConfidence', '0.8', '', ''],
+      ],
+      Cars: [['id', 'name', 'active', 'createdAt'], ['vigo', 'Vigo', 'TRUE', '']],
+      CarPhotos: [['carId', 'fileId', 'lighting', 'active', 'createdAt', 'view'], ['vigo', 'ref-1', 'day', 'TRUE', '', 'side']],
+      Snapshots: [['id', 'capturedAt', 'driveFileId'], ['snap-1', '2026-12-05T01:31:00.000Z', 'file-1']],
+    },
+    fetch: (url) => {
+      if (url.includes('/token')) return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ access_token: 'a', expires_in: 3600 }) };
+      if (url.includes('/charger_live_status')) {
+        return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ response: { wall_connectors: [{ wall_connector_state: charging ? 1 : 0, wall_connector_power: charging ? 7000 : 0 }] } }) };
+      }
+      if (url.includes('vision.googleapis.com')) {
+        visionCalls += 1;
+        return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ responses: [{}] }) };
+      }
+      if (url.includes('api.deepseek.com')) {
+        vlmCalls += 1;
+        return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ choices: [{ message: { content: vlm || '{"carId":"vigo","confidence":0.99,"reason":"reference match"}' } }] }) };
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    },
+  });
+  env.driveFiles.push({ id: 'file-1', getBlob: () => ({ getBytes: () => [255, 216, 1] }) });
+  env.driveFiles.push({ id: 'ref-1', getBlob: () => ({ getBytes: () => [255, 216, 2] }) });
+  return { env, calls: () => ({ visionCalls, vlmCalls }) };
+}
+
+test('startWatchTick creates one live claim and one start notification', () => {
+  const { env } = tickEnv();
+  const result = plain(env.call('startWatchTick', Date.parse('2026-12-05T01:31:30.000Z')));
+  assert.equal(result.claimed, true);
+  assert.equal(result.notification.type, 'start');
+  const records = plain(env.call('readLog_'));
+  assert.equal(records.length, 1);
+  assert.equal(records[0].source, 'live');
+  assert.equal(records[0].car, 'vigo');
+  assert.equal(plain(env.call('readNotifications_')).length, 1);
+});
+
+test('startWatchTick is idempotent for the same charging episode', () => {
+  const { env, calls } = tickEnv();
+  env.call('startWatchTick', Date.parse('2026-12-05T01:31:30.000Z'));
+  const second = plain(env.call('startWatchTick', Date.parse('2026-12-05T01:32:30.000Z')));
+  assert.equal(second.skipped, 'attempted');
+  assert.equal(plain(env.call('readLog_')).length, 1);
+  assert.equal(plain(env.call('readNotifications_')).length, 1);
+});
+
+test('startWatchTick sends nothing when identification fails', () => {
+  const { env } = tickEnv({ vlm: '{"carId":"unknown","confidence":0.2,"reason":"unclear"}' });
+  const result = plain(env.call('startWatchTick', Date.parse('2026-12-05T01:31:30.000Z')));
+  assert.equal(result.claimed, false);
+  assert.equal(plain(env.call('readLog_')).length, 0);
+  assert.equal(plain(env.call('readNotifications_')).length, 0);
+});
+
+test('startWatchTick does nothing when the charger is idle', () => {
+  const { env } = tickEnv({ charging: false });
+  const result = plain(env.call('startWatchTick', Date.parse('2026-12-05T01:31:30.000Z')));
+  assert.equal(result.skipped, 'not_charging');
+  assert.equal(plain(env.call('readLog_')).length, 0);
+});

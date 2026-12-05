@@ -119,3 +119,122 @@ function removeStartWatch() {
   existing.forEach(function (trigger) { ScriptApp.deleteTrigger(trigger); });
   return { ok: true, removed: existing.length };
 }
+
+// One attempt per charging episode: the flags are cleared only when a status
+// read shows the charger is idle, so a failed identification is never retried
+// inside the same session and later manual claims stay possible.
+function startWatchResetEpisode_() {
+  var props = PropertiesService.getScriptProperties();
+  props.deleteProperty('START_WATCH_EPISODE');
+  props.deleteProperty('START_WATCH_ATTEMPTED');
+}
+
+// Only evidence-backed matches return matched: a unique plate, or a VLM result
+// that used reference photos and passes the feedback policy gate.
+function startWatchMatch_(image, plan, snapshot) {
+  var plate = plateIdentify_(image, plan.plates);
+  if (plate.status === 'matched') return plate;
+  var vlm = vlmIdentify_(image, plan.cars, plan.minConfidence, plan.vlmModel, plan.photos, plan.lighting);
+  if (vlm.status !== 'matched' || !vlm.usedReferences) return vlm;
+  if (!policyAllowsRows_(plan.feedback, plan.policy.minSamples, plan.policy.minPrecision, 'vlm', vlm.car, plan.lighting)) {
+    return { engine: 'vlm', car: '', confidence: vlm.confidence, plate: '', status: 'unknown', reason: 'policy gate' };
+  }
+  return vlm;
+}
+
+function startWatchClaim_(match, snapshot, nowMs) {
+  var car = findCar_(match.car);
+  if (!car || !car.active) return null;
+  var records = readLog_();
+  for (var i = 0; i < records.length; i += 1) {
+    var record = records[i];
+    if (record.source === 'live' && record.car === car.id && record.kWh === null && !record.teslaKey) return record;
+  }
+  var nowIso = new Date(nowMs).toISOString();
+  var claim = {
+    id: 'live-' + nowMs + '-' + Math.floor(Math.random() * 100000),
+    car: car.id,
+    startAt: nowIso,
+    date: hkDateString_(nowIso),
+    time: hkTimeString_(nowIso),
+    kWh: null,
+    durationSec: null,
+    teslaStartAt: null,
+    teslaEndAt: null,
+    peakKWh: null,
+    offPeakKWh: null,
+    teslaKey: null,
+    source: 'live',
+    evidenceUrl: snapshot.driveUrl || '',
+  };
+  appendLog_(claim);
+  return claim;
+}
+
+function startWatchTick(nowMs) {
+  var now = nowMs || Date.now();
+  var props = PropertiesService.getScriptProperties();
+  var plan = null;
+  try { plan = JSON.parse(props.getProperty('START_WATCH_PLAN') || 'null'); } catch (error) { plan = null; }
+  if (!plan || !plan.updatedAt || now - Date.parse(plan.updatedAt) > 86400000) {
+    plan = refreshStartWatchPlan_(now);
+  }
+  var lastCheck = Date.parse(props.getProperty('START_WATCH_LAST_CHECK_AT') || '');
+  if (!startWatchDue_(plan, now, lastCheck)) return { ok: true, skipped: 'not_due', claimed: false };
+  props.setProperty('START_WATCH_LAST_CHECK_AT', new Date(now).toISOString());
+
+  var status = chargerLiveStatus_();
+  if (!status.available) return { ok: true, skipped: 'status_unavailable', claimed: false };
+  if (!status.charging) {
+    startWatchResetEpisode_();
+    return { ok: true, skipped: 'not_charging', claimed: false };
+  }
+  var episode = props.getProperty('START_WATCH_EPISODE');
+  if (!episode) {
+    props.setProperty('START_WATCH_EPISODE', new Date(now).toISOString());
+    props.deleteProperty('START_WATCH_ATTEMPTED');
+  }
+  if (props.getProperty('START_WATCH_ATTEMPTED') === 'true') return { ok: true, skipped: 'attempted', claimed: false };
+
+  var snapshot = readLatestSnapshot_();
+  if (!snapshot) {
+    props.setProperty('START_WATCH_ATTEMPTED', 'true');
+    return { ok: true, skipped: 'no_snapshot', claimed: false };
+  }
+  var image = readDriveImageBase64_(snapshot.driveFileId);
+  var config = readConfigMap_().values;
+  var planForMatch = {
+    plates: readPlates_(),
+    cars: readCars_(),
+    photos: readCarPhotos_(),
+    feedback: readFeedback_(),
+    lighting: lightingFor_(snapshot.capturedAt),
+    minConfidence: configNumber_(config, 'vision.minConfidence', 0.8, 0.5, 0.99),
+    vlmModel: String(configRaw_(config, 'vision.vlmModel', '') || ''),
+    policy: {
+      minSamples: configInt_(config, 'policy.minSamples', 5),
+      minPrecision: configNumber_(config, 'policy.minPrecision', 0.9, 0.5, 0.99),
+    },
+  };
+  var match = startWatchMatch_(image, planForMatch, snapshot);
+  props.setProperty('START_WATCH_ATTEMPTED', 'true');
+  if (match.status !== 'matched' || !match.car) {
+    return { ok: true, skipped: 'unknown', status: match.status, claimed: false };
+  }
+  var claim = withScriptLock_(function () {
+    var created = startWatchClaim_(match, snapshot, now);
+    if (!created) return null;
+    var notification = appendNotification_({
+      eventKey: created.id + ':start',
+      type: 'start',
+      recordId: created.id,
+      car: created.car,
+      carName: (findCar_(created.car) || {}).name || created.car,
+      startAt: created.startAt,
+      status: 'pending',
+    });
+    return { claim: created, notification: notification };
+  });
+  if (!claim) return { ok: true, skipped: 'existing_claim', claimed: false };
+  return { ok: true, claimed: true, claim: claim.claim, notification: claim.notification, status: match.status };
+}
