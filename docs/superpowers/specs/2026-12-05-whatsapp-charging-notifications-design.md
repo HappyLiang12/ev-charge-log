@@ -27,7 +27,7 @@ The family keeps using the existing app for history, claims, and corrections. Wh
 | Area | Current state | Constraint |
 | --- | --- | --- |
 | Charger status | Apps Script calls Tesla `charger_live_status`; cache TTL is 240 seconds | Polling cannot detect a start faster than about 4–5 minutes |
-| Identification | Plate OCR first, then optional DeepSeek VLM against `CarPhotos` | A VLM match without references stays a suggestion; this design uses evidence-backed matches only |
+| Identification | DeepSeek VLM directly against `CarPhotos`; no plate OCR for startWatch | A VLM match without references stays a suggestion; this design uses evidence-backed matches only. `vision.engine=off` disables startWatch identification. |
 | Snapshots | Pi uploads a crop every 5 minutes | StartWatch uses the latest available crop |
 | Manual start | Family button, `append` API, QR `?car=<id>&start=1` | Removed by this design; historical `source=manual` rows remain readable |
 | WhatsApp | No integration today | Group support requires a long-running Baileys session |
@@ -39,7 +39,7 @@ The family keeps using the existing app for history, claims, and corrections. Wh
 flowchart LR
   WC[Tesla Wall Connector] --> AS[Apps Script]
   CAM[Pi relay / CCTV crop] --> AS
-  AS -->|startWatchTick| ID[Plate OCR + VLM]
+  AS -->|startWatchTick| ID[DeepSeek VLM]
   ID -->|matched| CLAIM[live claim + Notifications start]
   AS -->|sync completed| END[Notifications end]
   CLAIM --> OUT[(Notifications tab)]
@@ -119,11 +119,9 @@ The current 68 assigned records put 41 starts (60.3%) in hours 09, 21, 22, and 2
 On the first eligible charging tick:
 
 1. Read the latest snapshot.
-2. Run plate OCR on the crop.
-3. If plate OCR is not decisive, run VLM with all active cars and `CarPhotos`.
-4. Accept only:
-   - a unique plate match, or
-   - a VLM match that used reference photos, meets `vision.minConfidence`, and passes the feedback precision gate.
+2. If `vision.engine=off`, mark the episode attempted and send nothing.
+3. Call DeepSeek VLM with all active cars and `CarPhotos`. Do not run plate OCR for startWatch; the camera crop does not reliably contain a plate.
+4. Accept only a VLM match that used reference photos, meets `vision.minConfidence`, and passes the feedback precision gate.
 5. If accepted:
    - Create one `source=live` claim for the matched car, with `evidenceUrl` and the current HKT start time.
    - Write `Notifications` start event.
@@ -293,7 +291,7 @@ The 1-minute trigger runs 1,440 times/day, but most ticks exit after reading the
 - Plan calculation: insufficient sample, default plan, threshold, cap, all-day flat distribution.
 - Tick gating: high vs low frequency, last-check cache, status unavailable.
 - Start detection: idle → charging, already charging, not charging reset.
-- Identification: plate match, VLM reference match, low confidence, text-only VLM rejection, provider error.
+- Identification: VLM reference match, low confidence, text-only VLM rejection, provider error, and no Cloud Vision call.
 - Auto-claim: one live claim, no duplicate on repeated tick, existing claim skip.
 - Outbox: start event after claim, no start on failure, no end without start, unique eventKey.
 - Outbox API: valid signature returns pending rows; invalid/expired signature is rejected; ack marks sent or increments attempts; third failure marks failed.
