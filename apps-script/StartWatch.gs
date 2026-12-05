@@ -41,3 +41,81 @@ function ackNotificationAction_(data) {
     }),
   };
 }
+
+// Adaptive start watch. The plan derives high-probability charging hours from the
+// last 90 days of Log starts so the one-minute trigger only does the expensive
+// status call when charging actually tends to begin.
+
+var START_WATCH_DEFAULT_HIGH_HOURS_ = [9, 21, 22, 23];
+var START_WATCH_HIGH_MINUTES_ = 1;
+var START_WATCH_LOW_MINUTES_ = 15;
+var START_WATCH_PLAN_VERSION_ = 1;
+
+function startWatchPlan_(records, nowMs) {
+  var now = new Date(nowMs || Date.now());
+  var cutoff = now.getTime() - 90 * 86400000;
+  var counts = {};
+  var total = 0;
+  for (var i = 0; i < (records || []).length; i += 1) {
+    var record = records[i];
+    if (!record || record.source === 'legacy' || !validIso_(record.startAt)) continue;
+    var at = Date.parse(record.startAt);
+    if (!isFinite(at) || at < cutoff) continue;
+    var hour = Number(Utilities.formatDate(new Date(at), 'Asia/Hong_Kong', 'H'));
+    counts[hour] = (counts[hour] || 0) + 1;
+    total += 1;
+  }
+  var highHours = START_WATCH_DEFAULT_HIGH_HOURS_.slice();
+  if (total >= 20) {
+    var mean = total / 24;
+    var threshold = Math.max(3, mean * 1.5);
+    highHours = Object.keys(counts)
+      .map(Number)
+      .filter(function (hour) { return counts[hour] >= threshold; })
+      .sort(function (a, b) { return counts[b] - counts[a] || a - b; })
+      .slice(0, 6);
+  }
+  return {
+    version: START_WATCH_PLAN_VERSION_,
+    highHours: highHours,
+    highMinutes: START_WATCH_HIGH_MINUTES_,
+    lowMinutes: START_WATCH_LOW_MINUTES_,
+    sampleStarts: total,
+    updatedAt: new Date(nowMs || Date.now()).toISOString(),
+  };
+}
+
+function startWatchHour_(nowMs) {
+  return Number(Utilities.formatDate(new Date(nowMs), 'Asia/Hong_Kong', 'H'));
+}
+
+function startWatchDue_(plan, nowMs, lastCheckAt) {
+  var interval = (plan.highHours || []).indexOf(startWatchHour_(nowMs)) !== -1
+    ? Number(plan.highMinutes || 1)
+    : Number(plan.lowMinutes || 15);
+  return !lastCheckAt || nowMs - lastCheckAt >= interval * 60000;
+}
+
+function refreshStartWatchPlan_(nowMs) {
+  var plan = startWatchPlan_(readLog_(), nowMs);
+  PropertiesService.getScriptProperties().setProperty('START_WATCH_PLAN', JSON.stringify(plan));
+  return plan;
+}
+
+function installStartWatch() {
+  var existing = ScriptApp.getProjectTriggers().filter(function (trigger) {
+    return trigger.getHandlerFunction() === 'startWatchTick';
+  });
+  existing.forEach(function (trigger) { ScriptApp.deleteTrigger(trigger); });
+  refreshStartWatchPlan_(Date.now());
+  ScriptApp.newTrigger('startWatchTick').timeBased().everyMinutes(1).create();
+  return { ok: true, minutes: 1, replaced: existing.length };
+}
+
+function removeStartWatch() {
+  var existing = ScriptApp.getProjectTriggers().filter(function (trigger) {
+    return trigger.getHandlerFunction() === 'startWatchTick';
+  });
+  existing.forEach(function (trigger) { ScriptApp.deleteTrigger(trigger); });
+  return { ok: true, removed: existing.length };
+}

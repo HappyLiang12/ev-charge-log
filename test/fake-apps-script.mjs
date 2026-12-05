@@ -111,6 +111,14 @@ export function createAppsScriptEnv({ sheets = {}, props = {}, fetch: fetchHandl
     },
     Utilities: {
       formatDate: (date, timeZone, format) => {
+        if (format === 'H') {
+          const hourPart = new Intl.DateTimeFormat('en-US', {
+            timeZone,
+            hour: '2-digit',
+            hourCycle: 'h23',
+          }).formatToParts(date).find((part) => part.type === 'hour').value;
+          return String(Number(hourPart));
+        }
         if (format !== 'HH:mm') return '';
         const parts = new Intl.DateTimeFormat('en-US', {
           timeZone,
