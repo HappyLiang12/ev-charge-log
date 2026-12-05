@@ -44,7 +44,6 @@ export function storageKeys(car) {
   const suffix = car || 'owner';
   return {
     cache: `ev-charge-log.cache.v2.${suffix}`,
-    pending: `ev-charge-log.pending.v2.${suffix}`,
   };
 }
 
@@ -186,11 +185,10 @@ export function costForKwh(kWh, rates, nowIso = new Date().toISOString()) {
   return kWh * cents / 100;
 }
 
-export function familyStartUrl(href, carId) {
+export function familyPageUrl(href, carId) {
   const url = new URL(href);
   url.search = '';
   url.searchParams.set('car', carId);
-  url.searchParams.set('start', '1');
   url.hash = '';
   return url.toString();
 }
@@ -462,23 +460,6 @@ export function toCsv(records, { carNames = {}, rates = [] } = {}) {
     lines.push(cells.map(csvEscape).join(','));
   }
   return `\uFEFF${lines.join('\r\n')}\r\n`;
-}
-
-export function isRecentDuplicate(lastStartAt, nowMs, windowMs = 2000) {
-  if (!lastStartAt) return false;
-  const last = Date.parse(lastStartAt);
-  const delta = nowMs - last;
-  return !Number.isNaN(last) && delta >= 0 && delta < windowMs;
-}
-
-export function dropSyncedPending(pending, serverRecords) {
-  const synced = new Set(normalizeRecords(serverRecords).map((record) => record.id));
-  return normalizeRecords(pending).filter((record) => !synced.has(record.id));
-}
-
-export function migrateLegacyPending(list, car) {
-  if (!Array.isArray(list) || !car) return [];
-  return normalizeRecords(list.map((record) => ({ ...record, car, source: 'manual' })));
 }
 
 export function readStored(storage, key) {

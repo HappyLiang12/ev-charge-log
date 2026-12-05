@@ -84,16 +84,13 @@ function assignedRecord(id, startAt) {
   };
 }
 
-test('family UI: start=1 records a start and clears the query parameter', { timeout: 20000 }, async () => {
+test('family UI: manual start button is absent', { timeout: 20000 }, async () => {
   const harness = await createHarness();
-  const ui = await loadUi({ apiUrl: harness.apiUrl, query: '?car=model3&start=1' });
+  const ui = await loadUi({ apiUrl: harness.apiUrl, query: '?car=model3' });
   try {
-    await waitFor(() => harness.env.call('readLog_').length === 1, 12000);
-    await waitFor(() => !new URL(ui.window.location.href).searchParams.has('start'), 12000);
-    const [record] = harness.env.call('readLog_');
-    assert.equal(record.car, 'model3');
-    assert.equal(record.source, 'manual');
-    assert.equal(new URL(ui.window.location.href).searchParams.has('start'), false);
+    await waitFor(() => ui.document.getElementById('familyStatus').textContent === '已連接', 12000);
+    assert.equal(ui.document.getElementById('startBtn'), null);
+    assert.equal(ui.document.getElementById('familyStartCancel'), null);
   } finally {
     ui.close();
     await harness.close();
@@ -108,24 +105,11 @@ test('family UI: a live claim shows the auto-claim state', { timeout: 20000 }, a
   const harness = await createHarness({ sheets, livePowerW: 7200 });
   const ui = await loadUi({ apiUrl: harness.apiUrl, query: '?car=model3' });
   try {
-    await waitFor(() => ui.document.getElementById('startBtn').textContent === '已自動認領', 12000);
+    await waitFor(() => /已自動認領（相片配對）· 充電完成後自動配對入帳/.test(ui.document.getElementById('familyStartHintText').textContent), 12000);
     assert.match(ui.document.getElementById('recentList').textContent, /已自動認領 · 等待充電完成/);
     await waitFor(() => /已自動認領（.*）；充電完成後會自動配對/.test(ui.document.getElementById('familyLiveHint').textContent), 12000);
-    assert.equal(ui.document.getElementById('startBtn').disabled, true);
+    assert.equal(ui.document.getElementById('startBtn'), null);
     assert.match(ui.document.getElementById('familyStartHintText').textContent, /已自動認領（相片配對）· 充電完成後自動配對入帳 · 24 小時後失效/);
-  } finally {
-    ui.close();
-    await harness.close();
-  }
-});
-
-test('family UI: QR start is refused while the charger is charging', { timeout: 20000 }, async () => {
-  const harness = await createHarness({ livePowerW: 7200 });
-  const ui = await loadUi({ apiUrl: harness.apiUrl, query: '?car=model3&start=1' });
-  try {
-    await waitFor(() => /充電樁而家充緊電/.test(ui.document.getElementById('familyToast').textContent), 12000);
-    assert.equal(harness.env.call('readLog_').length, 0);
-    assert.equal(ui.document.getElementById('startBtn').disabled, true);
   } finally {
     ui.close();
     await harness.close();
@@ -218,33 +202,14 @@ test('family UI: an invalid link shows a persistent error with retry', { timeout
   }
 });
 
-test('family UI: start=1 does not duplicate an existing pending start', { timeout: 20000 }, async () => {
-  const startAt = new Date(Date.now() - 10 * 60 * 1000).toISOString();
-  const sheets = defaultSheets({
-    records: [{ id: 'manual-existing', car: 'model3', startAt, kWh: null, source: 'manual' }],
-  });
-  const harness = await createHarness({ sheets });
-  const ui = await loadUi({ apiUrl: harness.apiUrl, query: '?car=model3&start=1' });
-  try {
-    await waitFor(() => ui.document.getElementById('startBtn').textContent === '已記錄開始時間', 12000);
-    assert.equal(ui.document.getElementById('startBtn').disabled, true);
-    assert.match(ui.document.getElementById('familyStartHintText').textContent, /已記錄開始 · 充電完成後自動配對 · 24 小時後失效/);
-    await waitFor(() => !new URL(ui.window.location.href).searchParams.has('start'), 12000);
-    assert.match(ui.document.getElementById('familyToast').textContent, /已經記錄咗開始時間/);
-    assert.equal(harness.env.call('readLog_').length, 1);
-  } finally {
-    ui.close();
-    await harness.close();
-  }
-});
-
-test('family UI: start, sync Tesla, and delete through the live API contract', { timeout: 20000 }, async () => {
+test('family UI: sync Tesla, claim, and delete through the live API contract', { timeout: 20000 }, async () => {
   const sessionStart = new Date(Date.now() - 5 * 60 * 1000).toISOString();
   const harness = await createHarness({ teslaSessions: [teslaSession(sessionStart)] });
-  let ui = await loadUi({ apiUrl: harness.apiUrl, query: '?car=model3' });
+  harness.env.props.SYNC_CURSOR = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+  const ui = await loadUi({ apiUrl: harness.apiUrl, query: '?car=model3' });
   try {
     await waitFor(() => ui.document.getElementById('familyStatus').textContent === '已連接');
-    await waitFor(() => !ui.document.getElementById('startBtn').disabled);
+    assert.equal(ui.document.getElementById('startBtn'), null);
     assert.equal(ui.document.getElementById('syncBtn'), null);
     assert.ok(
       Array.from(ui.document.querySelectorAll('#familyView h2'))
@@ -257,29 +222,23 @@ test('family UI: start, sync Tesla, and delete through the live API contract', {
     );
     assert.equal(ui.document.querySelectorAll('#familyRates .owner-card a').length, 2);
 
-    ui.document.getElementById('startBtn').click();
-    await waitFor(() => ui.document.querySelectorAll('#recentList li').length === 1);
-    await waitFor(() => ui.document.getElementById('startBtn').textContent === '已記錄開始時間');
-    assert.equal(ui.document.getElementById('startBtn').disabled, true);
-    ui.document.getElementById('startBtn').click();
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    assert.equal(harness.env.call('readLog_').length, 1);
-
     // The family page syncs on demand; the update button imports the session.
     assert.equal(harness.counts.sync, 0);
     ui.document.getElementById('familySyncNow').click();
     await waitFor(() => harness.counts.sync === 1, 12000);
+    await waitFor(() => ui.document.querySelectorAll('#familyUnassigned li').length === 1, 12000);
+    assert.equal(harness.env.call('readLog_')[0].car, 'unassigned');
+
+    ui.document.querySelector('#familyUnassigned .owner-row-actions button').click();
     await waitFor(() => ui.document.getElementById('familyKwh').textContent === '12.0', 12000);
     assert.equal(ui.document.getElementById('familyCount').textContent, '1');
     assert.match(ui.document.getElementById('recentList').textContent, /12\.00 kWh/);
-    await waitFor(() => !ui.document.getElementById('startBtn').disabled);
-    assert.equal(ui.document.getElementById('startBtn').textContent, '⚡ 開始充電');
 
     const log = harness.env.call('readLog_');
     assert.equal(log.length, 1);
     assert.equal(log[0].car, 'model3');
     assert.equal(log[0].kWh, 12);
-    assert.equal(log[0].source, 'tesla+manual');
+    assert.equal(log[0].source, 'tesla');
     const endIso = new Date(Date.parse(log[0].teslaStartAt) + log[0].durationSec * 1000).toISOString();
     const endLabel = `至 ${
       formatHkDate(endIso) === formatHkDate(log[0].startAt) ? '' : `${formatHkDate(endIso).slice(5)} `
@@ -357,7 +316,7 @@ test('family sees a suggestion hint and no evidence', { timeout: 20000 }, async 
   }
 });
 
-test('family UI: charging without a manual start shows the live panel and blocks start', { timeout: 20000 }, async () => {
+test('family UI: charging shows the live panel without a start control', { timeout: 20000 }, async () => {
   const harness = await createHarness({ livePowerW: 6500 });
   const ui = await loadUi({ apiUrl: harness.apiUrl, query: '?car=model3' });
   try {
@@ -368,9 +327,7 @@ test('family UI: charging without a manual start shows the live panel and blocks
     assert.equal(ui.document.getElementById('familyLiveKwh'), null);
     assert.equal(ui.document.getElementById('familyLiveCost'), null);
     assert.match(ui.document.getElementById('familyLiveHint').textContent, /完成後會自動配對/);
-    const start = ui.document.getElementById('startBtn');
-    assert.equal(start.disabled, true);
-    assert.match(start.textContent, /充電樁充電中/);
+    assert.equal(ui.document.getElementById('startBtn'), null);
   } finally {
     ui.close();
     await harness.close();
@@ -762,8 +719,21 @@ test('owner UI: dedupe rates, refresh CLP, source links, assign, and CSV', { tim
 
     const linkCard = ui.document.querySelector('#ownerLinks .owner-link');
     const qrButton = Array.from(linkCard.querySelectorAll('button')).find((button) => button.textContent === 'QR');
+    const createQr = ui.window.qrcode;
+    let qrPayload = '';
+    ui.window.qrcode = (...args) => {
+      const qr = createQr(...args);
+      const addData = qr.addData;
+      qr.addData = (payload) => {
+        qrPayload = payload;
+        return addData.call(qr, payload);
+      };
+      return qr;
+    };
     qrButton.click();
     await waitFor(() => linkCard.querySelector('.owner-qr svg'));
+    assert.match(qrPayload, /car=model3/);
+    assert.doesNotMatch(qrPayload, /start=1/);
     const qrDownload = linkCard.querySelector('.owner-qr a');
     assert.match(qrDownload.getAttribute('download'), /model3\.gif$/);
     assert.match(qrDownload.href, /^data:image\//);
