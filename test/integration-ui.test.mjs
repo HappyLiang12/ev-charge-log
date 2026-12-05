@@ -97,6 +97,19 @@ test('family UI: manual start button is absent', { timeout: 20000 }, async () =>
   }
 });
 
+test('family UI: a legacy start=1 link creates no manual record', { timeout: 20000 }, async () => {
+  const harness = await createHarness();
+  const ui = await loadUi({ apiUrl: harness.apiUrl, query: '?car=model3&start=1' });
+  try {
+    await waitFor(() => ui.document.getElementById('familyStatus').textContent === '已連接', 12000);
+    assert.equal(ui.document.getElementById('startBtn'), null);
+    assert.equal(harness.env.call('readLog_').length, 0);
+  } finally {
+    ui.close();
+    await harness.close();
+  }
+});
+
 test('family UI: a live claim shows the auto-claim state', { timeout: 20000 }, async () => {
   const startAt = new Date(Date.now() - 10 * 60 * 1000).toISOString();
   const sheets = defaultSheets({
