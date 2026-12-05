@@ -11,7 +11,7 @@ function outboxAction_(data) {
   if (String(data.signature || '') !== expected) throw new Error('Invalid signature');
   var config = readConfigMap_().values;
   return {
-    enabled: String(config['waBot.enabled'] || 'false') === 'true',
+    enabled: configBool_(config, 'waBot.enabled', false),
     notifications: readNotifications_().filter(function (row) { return row.status === 'pending'; }),
   };
 }

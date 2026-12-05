@@ -3068,6 +3068,25 @@ test('outbox action requires a valid signature and returns pending rows', () => 
   assert.equal(result.notifications.length, 1);
 });
 
+test('outbox reads waBot.enabled as a case-insensitive config boolean', () => {
+  const outboxEnabled = (value) => {
+    const at = new Date().toISOString();
+    const signature = crypto.createHmac('sha256', SNAPSHOT_SECRET)
+      .update(`outbox\n${at}`).digest('hex');
+    const env = setup({
+      props: { RELAY_HMAC_SECRET: SNAPSHOT_SECRET },
+      sheets: {
+        Config: [['key', 'value', 'updatedAt', 'notes'], ['waBot.enabled', value, '', '']],
+      },
+    });
+    return send(env, { action: 'outbox', at, signature }).enabled;
+  };
+  assert.equal(outboxEnabled('TRUE'), true);
+  assert.equal(outboxEnabled('True'), true);
+  assert.equal(outboxEnabled('FALSE'), false);
+  assert.equal(outboxEnabled('False'), false);
+});
+
 test('outbox action rejects a bad signature', () => {
   const env = setup({ props: { RELAY_HMAC_SECRET: SNAPSHOT_SECRET } });
   const result = send(env, { action: 'outbox', at: new Date().toISOString(), signature: 'bad' });
