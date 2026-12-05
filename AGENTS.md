@@ -4,11 +4,11 @@ Repository-specific instructions for AI agents working on EV Charge Log.
 
 ## Scope
 
-This repo is a static frontend plus a Google Apps Script backend, Google Sheet storage, and a Raspberry Pi CCTV relay. Read `README.md` before changing behavior. The files under `docs/superpowers/specs/` and `docs/superpowers/plans/` are design history; they are useful context but are not proof of the current deployed state.
+This repo is a static frontend plus a Google Apps Script backend, Google Sheet storage, and a Raspberry Pi CCTV relay. Read `README.md` before changing behavior. Phase 1 of the WhatsApp notification plan (automatic start claim and the `Notifications` outbox) is implemented; Phase 2 (the Pi Baileys sender) is not, and must not start before the owner accepts the Phase 1 live verification. The files under `docs/superpowers/specs/` and `docs/superpowers/plans/` are design history; they are useful context but are not proof of the current deployed state.
 
 ## Source of truth
 
-- Architecture, setup, API, billing, CCTV, and known limits: `README.md`.
+- Architecture, setup, API, billing, CCTV, start watch, notification outbox, and known limits: `README.md`.
 - Design decisions and historical plans: `docs/superpowers/specs/`, `docs/superpowers/plans/`.
 - Current runtime data: the live Apps Script API and the Sheet. Treat both as shared production data.
 
@@ -57,6 +57,18 @@ Useful invariants:
 - Latest snapshot age, `snapshotCoverage`, and live charger status are plausible for the current time.
 - Bill allocation uses only assigned records inside the bill period, and bills stay unpublished when the period has unassigned sessions.
 
+### Start watch and notification outbox
+
+`startWatchTick` is internal Apps Script. It has no public endpoint and no HMAC surface; never expose it or call it from the frontend. Verify it through an editor run, the execution log, and the Sheet.
+
+- `START_WATCH_PLAN` is a Script Property holding JSON with `highHours`, `highMinutes`, and `lowMinutes`. Confirm those keys exist and the hours are plausible for Asia/Hong_Kong. Never print the whole property bag or any secret.
+- `START_WATCH_LAST_CHECK_AT`, `START_WATCH_EPISODE`, and `START_WATCH_ATTEMPTED` are episode state. A manual `startWatchTick` run consumes the one attempt for the current episode; do not use a manual run to retry a failed identification in the same episode.
+- `outbox` returns only `status=pending` rows and the `waBot.enabled` flag. `ackNotification` accepts `sent` or `failed`; a failed ack keeps the row `pending` until `attempts` reaches 3, then marks it `failed`.
+- Both actions are HMAC-SHA256 signed with `RELAY_HMAC_SECRET` and reject a missing/invalid signature or a timestamp outside ±10 minutes. They are Pi-only, not family APIs.
+- Notification invariants: `eventKey` is unique; a `start` row exists only after a `source=live` claim; an `end` row exists only when the same record already has a `start` row; a failed identification writes neither a claim nor a row; a session claimed or assigned after completion writes no `end` row.
+- Family and owner payloads never include notification rows.
+- `waBot.enabled` defaults to `false` and has no effect in Phase 1 because no sender exists; pending rows are expected.
+
 Do not treat the family UI filter as backend scope. Family unassigned payloads exclude archived records, but the server still returns unarchived unassigned rows to family clients and the UI applies the 30-day display window.
 
 Historical unassigned records older than 30 days are expected to be archived, not deleted. Use `archiveOldUnassignedSessions(days)` from the Apps Script editor after explicit approval; it sets `archivedAt`, keeps the Log row and Tesla key, and removes the row from owner/family payloads and pending lists. Archived rows still count in bill-period validation.
@@ -68,6 +80,8 @@ Check the owner and family views with a real browser where possible:
 - Page loads without console errors.
 - Owner sync/rate/bill actions are disabled or enabled in the expected state.
 - Family claim, live card, snapshot panel, and record thumbnails render correctly.
+- The family view has no start button, and the owner QR encodes only `?car=<id>`.
+- While charging, the family page makes at most one `liveClaim` attempt per load and shows the claim verdict in the hint.
 - Network requests share one status/latest/snapshot call where expected and do not loop.
 - Mobile layout has no horizontal scroll at the intended viewport.
 
@@ -78,7 +92,9 @@ If the UI could not be exercised, say so explicitly. Do not claim a visual check
 These mutate shared state and require explicit user approval before running:
 
 - Apps Script deployment or version changes.
+- `installStartWatch`, `removeStartWatch`, and any manual `startWatchTick` run (trigger changes and episode state).
 - `sync`, `claim`, `liveClaim`, `assign`, `reassign`, `delete`, `ignore`, bill save, bill publish, `archiveOldUnassignedSessions`.
+- `ackNotification`, and any direct `Notifications`, `Config` (`waBot.enabled`), or start-watch Script Property write.
 - Any direct Sheet, Drive, or Script Property write.
 - Pushing, merging, force-pushing, or changing shared CI/CD configuration.
 
@@ -110,6 +126,39 @@ After deploying:
 
 If any post-deploy path was not exercised, mark it NOT RUN with the reason.
 
+## Phase 1 deployment and live verification
+
+Do not deploy or install triggers without explicit owner approval. The Phase 1 procedure is:
+
+1. Verify the live Apps Script file list includes `StartWatch.gs`, `Vision.gs`, `Rates.gs`, `Code.gs`, `Logic.gs`, `SheetRepo.gs`, and `Tesla.gs`.
+2. Deploy a new version on the active deployment and keep the URL.
+3. Run `installStartWatch()` once from the editor and confirm `START_WATCH_PLAN` has `highHours`, `highMinutes`, and `lowMinutes`.
+4. Deploy the frontend.
+
+Live verification (record actual results, not expectations):
+
+- The family page has no start button, and the QR encodes only `?car=<id>`.
+- While charging, one `startWatchTick` creates one live claim and one `start` Notifications row; a second tick in the same episode creates no duplicate.
+- `outbox` with a valid signature returns the pending row; an invalid signature is rejected.
+- Completing and syncing the session creates one `end` row with kWh and cost.
+- A failed identification creates no claim and no notification.
+- `vision.engine=off` creates no claim and calls no provider.
+
+Freeze the plan after verification. Do not begin Phase 2 until the owner explicitly accepts the Phase 1 results. Phase 1 does not install Baileys, set a group JID, or enable `waBot.enabled`.
+
+## WhatsApp isolation (Phase 2)
+
+Phase 2 is a send-only notifier for exactly one WhatsApp group. These rules are binding when that work starts:
+
+- One group JID in `WA_GROUP_JID`, ending in `@g.us`, validated at startup. Every send goes through `sendToConfiguredGroup()`, which rejects any other JID; no other `sendMessage` call site is allowed.
+- No inbound handler: no `messages.upsert`, no `messages.update`, no commands, and no reading or storing chat content from any chat.
+- No history sync: `syncFullHistory: false` and `shouldSyncHistoryMessage: () => false`. Presence stays offline (`markOnlineOnConnect: false`).
+- No other WhatsApp operations: no group metadata or participant changes, no contact/profile/status reads, no receipts, no reactions, and no other JIDs.
+- Logs contain only notification id, type, status, and error class; never chat content, message bodies, or group/JID values.
+- Kill switch: `waBot.enabled=false` plus `systemctl stop ev-wa-bot`.
+- The group JID, Baileys auth state, and HMAC secret stay on the Pi; never commit or print them.
+- Residual risk: Baileys on the main number is a linked device and cannot guarantee account-level metadata isolation; a ban can affect the personal account. Strict isolation needs a secondary number, which is not the selected MVP.
+
 ## Adding a reference photo
 
 Official helpers live in `apps-script/Code.gs`:
@@ -138,7 +187,7 @@ Verification after adding a reference:
 
 ## Secrets and privacy
 
-- Never commit, print, or paste Sheet IDs, Script Property values, Tesla credentials, API keys, HMAC secrets, or private Drive file IDs.
+- Never commit, print, or paste Sheet IDs, Script Property values, Tesla credentials, API keys, HMAC secrets, WhatsApp group JIDs, Baileys auth state, or private Drive file IDs.
 - Keep the owner URL private. The app has capability URLs, not accounts.
 - Family links must not receive private Drive metadata or engine internals.
 - Snapshot images stay in the private Drive folder and are served through the Apps Script proxy.
@@ -146,6 +195,10 @@ Verification after adding a reference:
 ## Current known traps
 
 - `?latest=1` must not return `driveUrl` or `driveFileId`; family clients receive only id, capture time, dimensions, and crop.
+- Family and owner payloads must not include `Notifications` rows; `outbox`/`ackNotification` are signed Pi interfaces, not family APIs.
+- `waBot.enabled` defaults to `false` and has no effect in Phase 1: there is no sender, so outbox rows stay `pending` by design.
+- `startWatchTick` makes one identification attempt per charging episode. Running it by hand sets `START_WATCH_ATTEMPTED`, so it cannot be used to retry a failure in the same episode.
+- `startWatchTick` never runs plate OCR; only a reference-photo VLM match can auto-claim. `vision.engine=off` disables both start-watch and sync identification.
 - The Sheet is link-shared by owner choice; it contains plates, feedback, and private evidence links.
 - Saving Apps Script code does not deploy a new version.
 - The live Apps Script project can drift from the repo. A missing `Vision.gs` or an inline copy of its functions in `Code.gs` does not fail deployment; it fails at runtime when `liveClaim` or `identify` runs.
@@ -157,5 +210,6 @@ Verification after adding a reference:
 - Relevant tests pass, with output actually inspected.
 - The repository has no unintended changes or scratch files.
 - Required read-only live checks and UI checks are completed, or explicitly marked NOT RUN with the reason.
+- Phase 1 live checks are completed and recorded, or explicitly marked NOT RUN with the reason; Phase 2 is not started without owner acceptance.
 - No shared-state mutation was performed without approval.
 - The final report separates measured facts from assumptions.
