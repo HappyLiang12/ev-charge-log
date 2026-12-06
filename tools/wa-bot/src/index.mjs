@@ -8,10 +8,11 @@ import { createPoller } from './poller.mjs';
 
 const config = readConfig();
 const client = createOutboxClient({ apiUrl: config.apiUrl, secret: config.relaySecret });
-const logger = pino({ level: 'warn' });
+// Silent Baileys logger: only our own sanitized console lines may reach the journal.
+const logger = pino({ level: 'silent' });
 
 async function main() {
-  await mkdir(config.authDir, { recursive: true });
+  await mkdir(config.authDir, { recursive: true, mode: 0o700 });
   const { state, saveCreds } = await useMultiFileAuthState(config.authDir);
   const sock = makeWASocket({
     auth: state,
