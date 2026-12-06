@@ -49,3 +49,38 @@ test('poller backs off after a failed send', async () => {
     { id: 'n-1', status: 'failed', error: 'network' },
   ]);
 });
+
+test('poller skips the failed ack when only the sent ack fails', async () => {
+  let clock = 0;
+  let sends = 0;
+  const acks = [];
+  const event = { id: 'n-1', type: 'start', carName: 'Vigo', startAt: '2026-12-05T02:31:39.555Z', status: 'pending', attempts: 0 };
+  const client = {
+    fetchPending: async () => ({ enabled: true, notifications: [event] }),
+    ack: async (row) => {
+      acks.push(row);
+      if (row.status === 'sent') throw new Error('ack timeout');
+    },
+  };
+  const sock = { sendMessage: async () => { sends += 1; } };
+  const poller = createPoller({ client, sock, groupJid: '120363000000000000@g.us', now: () => clock, formatStart: () => 'start' });
+
+  const first = await poller.pollOnce();
+  assert.equal(sends, 1);
+  assert.deepEqual(acks, [{ id: 'n-1', status: 'sent', error: '' }]);
+  assert.equal(first.sent, 0);
+  assert.equal(first.unacked, 1);
+
+  await poller.pollOnce();
+  assert.equal(sends, 1);
+  assert.deepEqual(acks, [{ id: 'n-1', status: 'sent', error: '' }]);
+
+  clock += 31000;
+  await poller.pollOnce();
+  assert.equal(sends, 1);
+
+  clock += 30000;
+  await poller.pollOnce();
+  assert.equal(sends, 2);
+  assert.equal(acks.filter((row) => row.status === 'failed').length, 0);
+});
