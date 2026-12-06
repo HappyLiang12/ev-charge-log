@@ -10,3 +10,7 @@ tools/.tesla-refresh-token.local
 tools/relay/relay.env
 tools/relay/*.jpg
 tools/relay/__pycache__/
+
+tools/wa-bot/auth/
+tools/wa-bot/.auth/
+tools/wa-bot/.env
