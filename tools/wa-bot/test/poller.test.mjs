@@ -17,13 +17,20 @@ test('poller sends a pending event and acks it', async () => {
   assert.deepEqual(acks, [{ id: 'n-1', status: 'sent', error: '' }]);
 });
 
-test('poller does nothing when waBot is disabled', async () => {
+test('poller sends nothing and acks nothing when waBot is disabled', async () => {
+  const events = [{ id: 'n-1', type: 'start', carName: 'Vigo', startAt: '2026-12-05T02:31:39.555Z', status: 'pending', attempts: 0 }];
   const sent = [];
-  const client = { fetchPending: async () => ({ enabled: false, notifications: [] }), ack: async () => {} };
+  const acks = [];
+  const client = {
+    fetchPending: async () => ({ enabled: false, notifications: events }),
+    ack: async (row) => { acks.push(row); },
+  };
   const sock = { sendMessage: async () => { sent.push('bad'); } };
-  const poller = createPoller({ client, sock, groupJid: '120363000000000000@g.us' });
-  await poller.pollOnce();
+  const poller = createPoller({ client, sock, groupJid: '120363000000000000@g.us', formatStart: () => 'start' });
+  const result = await poller.pollOnce();
   assert.deepEqual(sent, []);
+  assert.deepEqual(acks, []);
+  assert.deepEqual(result, { sent: 0, unacked: 0, disabled: true });
 });
 
 test('poller backs off after a failed send', async () => {

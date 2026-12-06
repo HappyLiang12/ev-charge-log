@@ -1,4 +1,4 @@
-import { mkdir } from 'node:fs/promises';
+import { chmod, mkdir } from 'node:fs/promises';
 import makeWASocket, { useMultiFileAuthState } from '@whiskeysockets/baileys';
 import pino from 'pino';
 import qrcode from 'qrcode-terminal';
@@ -13,6 +13,8 @@ const logger = pino({ level: 'silent' });
 
 async function main() {
   await mkdir(config.authDir, { recursive: true, mode: 0o700 });
+  // mkdir's mode only applies on create; harden an existing Mac/Pi directory too.
+  await chmod(config.authDir, 0o700);
   const { state, saveCreds } = await useMultiFileAuthState(config.authDir);
   const sock = makeWASocket({
     auth: state,
@@ -23,16 +25,43 @@ async function main() {
     markOnlineOnConnect: false,
     generateHighQualityLinkPreview: false,
   });
-  sock.ev.on('creds.update', saveCreds);
-  sock.ev.on('connection.update', (update) => {
+
+  // The creds write triggered by pairing (close status 515) must finish before
+  // exit, or the encrypted auth state can be truncated. Track the latest write.
+  let savedCreds = Promise.resolve();
+  let poller = null;
+
+  sock.ev.on('creds.update', () => {
+    savedCreds = Promise.resolve()
+      .then(() => saveCreds())
+      .catch((error) => {
+        console.error('creds save failed', error.message);
+      });
+    return savedCreds;
+  });
+
+  sock.ev.on('connection.update', async (update) => {
     if (update.qr) qrcode.generate(update.qr, { small: true });
+    if (update.connection === 'open') {
+      // Sends before the socket is open throw and would ack rows failed,
+      // burning the server's attempts. Start polling only once, after open.
+      if (!poller) {
+        poller = createPoller({ client, sock, groupJid: config.groupJid });
+        poller.start().catch((error) => {
+          console.error('outbox poller stopped', error.message);
+          process.exit(1);
+        });
+      }
+      return;
+    }
     if (update.connection === 'close') {
-      console.error('whatsapp connection closed');
+      if (poller) poller.stop();
+      await savedCreds;
+      const statusCode = update.lastDisconnect?.error?.output?.statusCode ?? 'unknown';
+      console.error('whatsapp connection closed, status', statusCode);
       process.exit(1);
     }
   });
-  const poller = createPoller({ client, sock, groupJid: config.groupJid });
-  await poller.start();
 }
 
 main().catch((error) => {

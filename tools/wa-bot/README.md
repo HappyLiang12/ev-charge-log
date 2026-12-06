@@ -8,10 +8,17 @@ or send to any other JID.
 
 1. `sudo useradd --system --home /var/lib/ev-wa-bot --shell /usr/sbin/nologin evwabot`
 2. `sudo install -d -o evwabot -g evwabot /var/lib/ev-wa-bot/auth`
-3. `sudo install -d /opt/ev-wa-bot`
-4. Copy `package.json`, `package-lock.json`, `src/`, and `node_modules/` from `tools/wa-bot/` to `/opt/ev-wa-bot/`.
-   (Alternatively copy only `package.json`, `package-lock.json`, and `src/`, then run
-   `cd /opt/ev-wa-bot && npm ci --omit=dev` on the Pi as `evwabot`.)
+3. `sudo install -d -o evwabot -g evwabot /opt/ev-wa-bot`
+4. Copy `package.json`, `package-lock.json`, and `src/` from `tools/wa-bot/` to
+   `/opt/ev-wa-bot/`, then install dependencies on the Pi as the service user:
+
+   ```bash
+   sudo chown -R evwabot:evwabot /opt/ev-wa-bot
+   sudo -u evwabot sh -c 'cd /opt/ev-wa-bot && npm ci --omit=dev'
+   ```
+
+   Do not copy `node_modules/` from a macOS checkout: its native binaries target
+   the wrong OS and CPU, and a root-owned tree is not readable by `evwabot`.
 5. `sudo install -m 600 /dev/null /etc/ev-wa-bot.env`
 6. Fill `WA_API_URL`, `RELAY_HMAC_SECRET`, and `WA_GROUP_JID` in `/etc/ev-wa-bot.env`.
 7. `sudo install -m 644 ev-wa-bot.service /etc/systemd/system/ev-wa-bot.service`
@@ -26,8 +33,14 @@ time**. Stop the Mac sender before starting the Pi sender (and vice versa);
 two live senders would both post the same pending rows and duplicate every
 message in the group.
 
-The unit sets `UMask=0077` and `index.mjs` creates the auth directory with mode
-`0700`, so the Baileys auth files are never group- or world-readable.
+The unit sets `UMask=0077`; `index.mjs` creates the auth directory with mode
+`0700` and re-applies `0700` on every start, so a pre-existing directory is
+hardened too and the Baileys auth files are never group- or world-readable.
+
+The poller starts only after the socket reports `connection === 'open'`, so a
+row is never sent or acked while offline. On close the service waits for the
+latest creds write (Baileys emits status 515 right after pairing), logs only the
+numeric status code, and exits so systemd restarts it.
 
 ## Safety
 
@@ -75,10 +88,11 @@ copied between machines: each host pairs on its own.
    one sender may run at a time; the outbox has no lease and two senders would
    duplicate messages.
 
-`npm --prefix tools/wa-bot test` also contains the isolation gate. It scans
-`src/index.mjs`, `src/poller.mjs`, and `src/sender.mjs` and fails if any module
-registers an inbound handler, enables history sync or presence, adds a
-non-send WhatsApp operation (group metadata, profile/picture, receipts,
-reactions, `chatModify`, `logout`, ...), adds a second `sendMessage` call site,
-uses a non-silent Baileys logger, or stops passing `config.groupJid` to the
-poller.
+`npm --prefix tools/wa-bot test` also contains the isolation gate. It reads
+every `src/*.mjs` module and fails if any module registers an inbound handler,
+enables history sync or presence, adds a non-send WhatsApp operation (group
+metadata, profile/picture, receipts, reactions, `chatModify`, `logout`, ...),
+adds a second `sendMessage` call site, registers any `ev.on` event other than
+`creds.update` and `connection.update`, starts the poller before the connection
+opens, exits on close without awaiting the saved creds, uses a non-silent
+Baileys logger, or stops passing `config.groupJid` to the poller.
