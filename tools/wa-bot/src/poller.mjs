@@ -1,5 +1,9 @@
 import { sendToConfiguredGroup } from './sender.mjs';
-import { formatStart as defaultFormatStart, formatEnd as defaultFormatEnd } from './messages.mjs';
+import {
+  formatStart as defaultFormatStart,
+  formatEnd as defaultFormatEnd,
+  formatBill as defaultFormatBill,
+} from './messages.mjs';
 
 export function createPoller({
   client,
@@ -8,6 +12,7 @@ export function createPoller({
   intervalMs = 45000,
   formatStart = defaultFormatStart,
   formatEnd = defaultFormatEnd,
+  formatBill = defaultFormatBill,
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   now = () => Date.now(),
 }) {
@@ -24,7 +29,10 @@ export function createPoller({
       if ((retryAfter.get(notification.id) || 0) > now()) continue;
       let delivered = false;
       try {
-        const text = notification.type === 'start' ? formatStart(notification) : formatEnd(notification);
+        const formatters = { start: formatStart, end: formatEnd, bill: formatBill };
+        const format = formatters[notification.type];
+        if (!format) throw new Error(`Unknown notification type: ${notification.type}`);
+        const text = format(notification);
         await sendToConfiguredGroup(sock, groupJid, text);
         delivered = true;
         await client.ack({ id: notification.id, status: 'sent', error: '' });
