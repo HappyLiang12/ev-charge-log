@@ -96,3 +96,19 @@ adds a second `sendMessage` call site, registers any `ev.on` event other than
 `creds.update` and `connection.update`, starts the poller before the connection
 opens, exits on close without awaiting the saved creds, uses a non-silent
 Baileys logger, or stops passing `config.groupJid` to the poller.
+
+## Container image and homelab Tier 1
+
+`Dockerfile` builds the sender for a 24/7 Tier 1 stack. The image sets
+`WA_AUTH_DIR=/data/auth` and its entrypoint sources `/data/.env` when present,
+so secrets and Baileys auth stay outside the image.
+
+1. Build/push the image with the `wa-bot-image` GitHub Actions workflow.
+   It publishes `ghcr.io/happylian12/ev-charge-log-wa-bot:<sha>`.
+2. On HAPPY, keep the mounted data at `C:\homelab\data\ev-wa-bot`:
+   - `.env` with `WA_API_URL`, `RELAY_HMAC_SECRET`, and `WA_GROUP_JID`
+   - `auth/` copied from the existing sender, or a fresh pairing
+3. Deploy with homelab `local_app_deploy(name="ev-wa-bot", image="ghcr.io/happylian12/ev-charge-log-wa-bot:<sha>", port=8080, volumes=["C:\\homelab\\data\\ev-wa-bot:/data"])`.
+4. Stop the old Windows/Mac/Pi sender before starting the container; only one
+   sender may run. Watch `local_app_logs(name="ev-wa-bot")` for the pairing QR.
+5. Keep `waBot.enabled=false` until the owner approves Phase 2 delivery.
