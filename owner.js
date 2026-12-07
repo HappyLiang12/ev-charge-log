@@ -492,9 +492,11 @@ export function initOwner({ apiUrl }) {
     state.publishing.add(bill.periodEnd);
     render();
     try {
-      await publishBill(apiUrl, bill.periodStart, bill.periodEnd);
+      const result = await publishBill(apiUrl, bill.periodStart, bill.periodEnd);
       await refreshData();
-      showToast(els.toast, '已發布分攤；家人連結會見到應付金額。');
+      showToast(els.toast, result.notificationQueued === false
+        ? '已發布分攤；WhatsApp 通知排隊失敗，請重新發布。'
+        : '已發布分攤；WhatsApp 通知已排隊。');
     } catch (error) {
       const message = String(error && error.message ? error.message : '');
       const validationError = /unassigned|no assigned sessions/i.test(message);

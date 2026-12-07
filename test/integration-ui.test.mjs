@@ -1097,7 +1097,7 @@ test('owner UI: newest bill is the default summary and publishing is blocked by 
     await waitFor(() => ui.document.querySelectorAll('#ownerPending li').length === 0);
     await waitFor(() => !ui.document.querySelector('#ownerBills .bill-publish button').disabled);
     ui.document.querySelector('#ownerBills .bill-publish button').click();
-    await waitFor(() => ui.document.getElementById('ownerToast').textContent.includes('已發布分攤'));
+    await waitFor(() => ui.document.getElementById('ownerToast').textContent.includes('WhatsApp 通知已排隊'));
     await waitFor(() => ui.document.getElementById('ownerBills').textContent.includes('已發布'));
     assert.ok(harness.env.call('readBills_')[0].publishedAt);
 
