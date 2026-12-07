@@ -168,7 +168,9 @@ function selectCandidateSnapshots_(record, snapshots) {
   var config = readConfigMap_().values;
   var count = configInt_(config, 'snapshot.candidateCount', 3);
   var windowMs = configInt_(config, 'snapshot.windowMinutes', 10) * 60 * 1000;
-  var target = Date.parse(record.teslaStartAt || record.startAt);
+  var target = Date.parse(effectiveStartIso_(record));
+  var after = snapshotsAfterStart_(snapshots, target, windowMs);
+  if (after.length) return after.slice(0, count);
   return (snapshots || []).filter(function (snapshot) {
     var at = Date.parse(snapshot.capturedAt);
     return !isNaN(at) && Math.abs(at - target) <= windowMs;

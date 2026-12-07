@@ -2812,6 +2812,55 @@ test('record image prefers the live evidence file over a nearer snapshot', () =>
   assert.equal(result.snapshot.id, 'snap-evidence');
 });
 
+test('record image ignores a pre-session suggestion snapshot', () => {
+  const record = [
+    ...row({ 0: 'rec-pre', 4: 'ix3', 11: 'din:pre', 12: 'tesla' }),
+    '', 'ix3', 0.9, '', 'matched', SESSION_START, 'vlm', 'snap-pre',
+  ];
+  const env = setup({
+    sheets: {
+      Log: [IDENTIFY_HEADER, record],
+      Snapshots: [
+        SNAPSHOT_HEADER,
+        snapshotRow('snap-pre', '2026-11-14T04:58:00.000Z', 'file-pre'),
+        snapshotRow('snap-after', '2026-11-14T05:04:00.000Z', 'file-after'),
+      ],
+      Cars: [CARS_HEADER, ['ix3', 'iX3', 'TRUE', 'x']],
+    },
+    fetch: (url) => {
+      if (url.indexOf('/drive/v3/files/file-pre?') !== -1) {
+        return response(200, JSON.stringify({ thumbnailLink: 'https://lh3.googleusercontent.com/d/file-pre=s220' }));
+      }
+      if (url === 'https://lh3.googleusercontent.com/d/file-pre=s480') return imageResponse();
+      if (url.indexOf('/drive/v3/files/file-after?') !== -1) {
+        return response(200, JSON.stringify({ thumbnailLink: 'https://lh3.googleusercontent.com/d/file-after=s220' }));
+      }
+      if (url === 'https://lh3.googleusercontent.com/d/file-after=s480') return imageResponse();
+      throw new Error(`Unexpected URL: ${url}`);
+    },
+  });
+  env.driveFiles.push(snapshotDriveFile('file-pre'), snapshotDriveFile('file-after'));
+  const result = receive(env, { recordImage: 'rec-pre' });
+  assert.equal(result.snapshot.id, 'snap-after');
+});
+
+test('identify candidates prefer snapshots after the session start', () => {
+  const env = setup();
+  const record = {
+    id: 'rec-candidates',
+    startAt: SESSION_START,
+    teslaStartAt: SESSION_START,
+    source: 'tesla',
+  };
+  const snapshots = [
+    { id: 'snap-pre', capturedAt: '2026-11-14T05:03:00.000Z' },
+    { id: 'snap-after-1', capturedAt: '2026-11-14T05:06:00.000Z' },
+    { id: 'snap-after-2', capturedAt: '2026-11-14T05:09:00.000Z' },
+  ];
+  const result = plain(env.call('selectCandidateSnapshots_', record, snapshots));
+  assert.deepEqual(result.map((s) => s.id), ['snap-after-1', 'snap-after-2']);
+});
+
 test('record image falls back to the nearest snapshot inside the window', () => {
   const env = setup({
     sheets: {
