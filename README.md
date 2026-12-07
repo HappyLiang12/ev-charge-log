@@ -34,7 +34,7 @@ Both screenshots are real WKWebView captures of the family and owner views at a 
 - The family view shows unassigned Tesla sessions with a `認領` button, so a forgotten start can be recovered without entering a time. The latest 24 hours stay open; older sessions are grouped by month, then by day, and collapsed.
 - Peak/off-peak split is estimated by session duration; Tesla does not expose a per-minute power curve.
 - Recent records with start and end times, kWh, estimated cost, and real delete. Deleting a Tesla-linked record releases it back to `unassigned` for another car to claim. The end date is included when a session crosses midnight.
-- kWh and estimated cost per car for a selectable period; peak/off-peak split; CLP rate month and fallback warning. The period selector includes `全部月份`, calendar months, and every saved bill period. With at least one bill, the latest bill period is selected by default so the summary lines up with the bill.
+- kWh and estimated cost per car for a selectable period; peak/off-peak split; CLP rate month and fallback warning. The period selector keeps every saved bill period and calendar month, but has no all-months option. With at least one bill, the latest bill period is selected by default so the summary lines up with the bill.
 - Owner period totals, one `待配對` list that combines pending live claims and unassigned charger sessions, rate cards (latest month first; older months collapsed), and copyable family links. Unassigned sessions keep the latest 24 hours open and collapse older months and days. Archived unassigned sessions stay in the Sheet for audit but are excluded from the owner payload and pending list.
 - UI times use 12-hour AM/PM; unassigned rows show both start and end times. CSV keeps 24-hour times.
 - Month and day groups remember their open state after a claim or assign, so several sessions can be handled without reopening the groups.
@@ -148,6 +148,15 @@ The `Notifications` tab is the durable outbox. `outbox` and `ackNotification` ar
 
 No sender is deployed. `waBot.enabled` defaults to `false`, is read only by `outbox`, and has no effect until the Phase 2 Pi Baileys sender is installed and running. The Phase 2 sender code lives in `tools/wa-bot/`: one configured group JID, send-only through one wrapper, no inbound handler, no history sync, and no presence. It is not installed on a Pi, not paired, and not enabled here; installation and the Mac-first local test steps are in `tools/wa-bot/README.md`. Do not start Phase 2 live testing until the owner accepts the Phase 1 live verification described in `AGENTS.md`.
 
+### Notification message format
+
+Start and end messages use Asia/Hong_Kong 24-hour `HH:mm`:
+
+```text
+🚗 Vigo 開始充電 (09:35)
+✅ Vigo 完成充電 (09:40): 1.2 kWh, HK$1.23
+```
+
 ### Retention and cleanup
 
 - `snapshot.retentionDays` defaults to 30 (range 1–365) and controls both the Drive file and its `Snapshots` row.
@@ -232,13 +241,17 @@ Every script-written tab (`Snapshots`, `Feedback`, `Ignored`, `Rates`, `Bills`, 
 
 ### `Notifications`
 
-`id`, `eventKey`, `type`, `recordId`, `car`, `carName`, `startAt`, `kWh`, `cost`, `status`, `attempts`, `lastError`, `createdAt`, `sentAt`.
+`id`, `eventKey`, `type`, `recordId`, `car`, `carName`, `startAt`, `endAt`, `kWh`, `cost`, `status`, `attempts`, `lastError`, `createdAt`, `sentAt`, `payload`.
 
-- One row per notification event. `eventKey` is `<recordId>:start` or `<recordId>:end` and is unique, so enqueue is idempotent.
-- `type` is `start` or `end`. `startAt` is the claim or session start in ISO UTC; `kWh` and `cost` are written for `end` rows only.
+- One row per notification event. For session rows, `eventKey` is `<recordId>:start` or `<recordId>:end`; it is unique, so enqueue is idempotent.
+- `type` is `start`, `end`, or `bill`. `startAt` is the claim or session start in ISO UTC; `kWh` and `cost` are written for `end` rows only.
+- `payload` is an optional JSON object for generic events. Start/end rows keep their legacy columns; bill rows use `payload` with `periodStart`, `periodEnd`, and `rows: [{ id, name, kWh, amount }]`.
 - `status` is `pending`, `sent`, `failed`, or `skipped`; `attempts` counts delivery attempts and `lastError` keeps the last error truncated to 200 characters. `outbox` marks pending rows older than 24 hours `skipped` so a sender restart does not deliver stale events.
 - `ackNotification` signs the `error` string exactly as sent; `lastError` is truncated to 200 characters only when stored, so the sender signs the raw error.
 - A start row is written only when `heartbeatTick` creates a live claim; the UI `liveClaim` fallback creates a claim without a start row. An end row is written only when the record already has a start row.
+- `publishBill` returns `notificationQueued` so the owner UI can distinguish a queued notification from an enqueue failure.
+- Publishing a bill enqueues one `type=bill` row only after the publish gate passes. The event key is `bill:<periodStart>:<periodEnd>:<allocation-fingerprint>`; the same allocation reuses the row, and a changed allocation creates a new one.
+- A failed or skipped bill row is reset to `pending` when the same allocation is published again. `waBot.enabled` remains the global send switch.
 - Phase 1 writes these rows from `heartbeatTick` and sync, and reads them through the signed `outbox`/`ackNotification` actions. Family and owner payloads never include notification rows.
 
 ### `Config`
@@ -269,6 +282,9 @@ car amount     = car kWh * effective rate
 ```
 
 - A bill's shares become visible to family links only after the owner publishes them. Publishing is blocked while the bill period contains any `unassigned` session; assign or claim every session first. The same rule is enforced by the server and re-checked when family data is read, so a bill with new unassigned sessions disappears from family links until the period is clean and republished.
+- The family and owner month selectors keep bill periods and calendar months, but do not offer "all months".
+- Bill option: `帳單：2026 年 10 月 3 日 – 11 月 4 日`; month option: `2026 年 10 月`.
+- A bill broadcast lists every active car, including zero usage, with kWh and amount; it has no percentage, total, or payment link.
 
 - The per-kWh split is deliberate: the bill's metered peak/off-peak registers reflect actual grid flow, while a session's recorded start can be the plug-in time rather than the start of charging. When a live claim arrives more than an hour after Tesla's recorded start, the claim time becomes the effective session start and the end and split are computed from it; otherwise Tesla's start is used. The owner view shows both the bill split and the session-based estimate, and never uses the estimate to charge a car.
 - Saving a bill with peak/off-peak also calibrates a per-car `peakFactor` from all usable bills. A bill is usable when assigned car labels cover at least 90% of the period's session kWh and the sessions cover at least 80% of the bill units. The fit starts from the current factors, only applies a materially better fit, and prefers 0 or 1 but can settle on 0.25/0.5/0.75 for a mixed pattern. The new factor is applied retroactively to that car's records, and the owner toast reports every change.
@@ -401,7 +417,7 @@ Node 20+ is required for the built-in test runner (verified on v20.20.2). There 
 - `{ action: 'reassign', id, car }` (owner; only assigned; recomputes the peak split)
 - `{ action: 'refreshRates' }`
 - `{ action: 'bill', bill: { periodStart, periodEnd, cutoff, units, peakKWh, offPeakKWh, energyCharge, fuelCharge, others, total, fileName } }` returns `{ ok, bill, calibration }`; saving a bill with peak/off-peak refits per-car factors and reports `{ applied, billsUsed, updatedCars, recomputed, periods }`. Saving clears `publishedAt`.
-- `{ action: 'publishBill', periodStart, periodEnd }` returns `{ ok, bill, allocation }` and sets `publishedAt`. It is rejected if the period still contains any `unassigned` session or has no assigned kWh.
+- `{ action: 'publishBill', periodStart, periodEnd }` returns `{ ok, bill, allocation, notificationQueued }` and sets `publishedAt`. It is rejected if the period still contains any `unassigned` session or has no assigned kWh.
 - `{ action: 'snapshot', id, capturedAt, width, height, image, signature }` and `{ action: 'relayConfig', at, signature }` and `{ action: 'cleanup', at, limit, signature }` are Pi-only, HMAC-signed with `RELAY_HMAC_SECRET`, and reject a timestamp outside ±10 minutes. `snapshot` accepts a JPEG body up to the image limit and is idempotent by id; `relayConfig` returns only the parsed `relay.*` values and `updatedAt`; `cleanup` trashes expired Drive files and deletes the `Snapshots` rows whose file was trashed or already missing, returning `{ deleted, failed }` counts (a failed trash keeps the row for the next cleanup).
 - `{ action: 'outbox', at, signature }` and `{ action: 'ackNotification', id, status, at, error, signature }` are Pi-only, HMAC-signed with `RELAY_HMAC_SECRET`, and reject a missing/invalid signature or a timestamp outside ±10 minutes. The signed strings are `outbox\n<at>` and `ackNotification\n<id>\n<status>\n<at>\n<error>`. `outbox` returns `{ enabled, notifications }` with fresh pending rows only; it marks pending rows older than 24 hours `skipped` and excludes them. `ackNotification` accepts `sent` or `failed`, keeps a failed row `pending` until `attempts` reaches 3, then marks it `failed`. Both are Phase 2 interfaces and are not family APIs.
 
@@ -455,7 +471,7 @@ npm test
 npm --prefix tools/wa-bot test
 ```
 
-The suite currently has 321 tests and covers frontend logic, API payloads, Apps Script logic, Sheet migration, Sheet date-cell coercion, Tesla token/session mapping, CLP parsers, rate validation, duplicate-rate handling, bill PDF parsing (including the inferred cutoff), bill storage/allocation, bill-period filtering, publish gating, per-car peak-factor calibration, owner actions, family claims, plain-URL QR generation, removal of the manual start UI and `append` action, delete-release behavior, lock scope, live charging estimates, 12-hour Hong Kong time, remote config parsing/clamping and signatures, crop command construction and fail-closed capture, snapshot ingest and retention cleanup (including Drive trash success, failure, and missing-file paths), plate/VLM identification and policy suppression, the adaptive heartbeat plan and trigger install, one-attempt start claims (including reference-only and policy-gated VLM rejection and `vision.engine=off`), the notification outbox and signed `outbox`/`ackNotification` actions, end-notification gating, feedback/reassign/ignore (including the Ignored sync skip), and the API envelope. Thirty-two jsdom integration tests drive the real UI modules against the Apps Script VM with mocked Tesla, CLP, and Sheet data. The bill upload path was verified in a real browser against a real CLP bill export, including its split-cell sub-period rows; the parser also normalizes NFKC compatibility CJK forms. Browser smoke tests are documented in the implementation plan.
+The suite currently has 328 tests and covers frontend logic, API payloads, Apps Script logic, Sheet migration, Sheet date-cell coercion, Tesla token/session mapping, CLP parsers, rate validation, duplicate-rate handling, bill PDF parsing (including the inferred cutoff), bill storage/allocation, bill-period filtering, publish gating, per-car peak-factor calibration, owner actions, family claims, plain-URL QR generation, removal of the manual start UI and `append` action, delete-release behavior, lock scope, live charging estimates, 12-hour Hong Kong time, remote config parsing/clamping and signatures, crop command construction and fail-closed capture, snapshot ingest and retention cleanup (including Drive trash success, failure, and missing-file paths), plate/VLM identification and policy suppression, the adaptive heartbeat plan and trigger install, one-attempt start claims (including reference-only and policy-gated VLM rejection and `vision.engine=off`), the notification outbox and signed `outbox`/`ackNotification` actions, end-notification gating, feedback/reassign/ignore (including the Ignored sync skip), and the API envelope. Thirty-three jsdom integration tests drive the real UI modules against the Apps Script VM with mocked Tesla, CLP, and Sheet data. The bill upload path was verified in a real browser against a real CLP bill export, including its split-cell sub-period rows; the parser also normalizes NFKC compatibility CJK forms. Browser smoke tests are documented in the implementation plan.
 
 CI: [`.github/workflows/test.yml`](.github/workflows/test.yml) runs `npm ci && npm test` on Node 20 for every push and pull request.
 

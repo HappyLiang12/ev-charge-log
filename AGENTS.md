@@ -207,6 +207,12 @@ Verification after adding a reference:
 - The live Apps Script project can drift from the repo. A missing `Vision.gs` or an inline copy of its functions in `Code.gs` does not fail deployment; it fails at runtime when `liveClaim` or `identify` runs.
 - A temporary helper used in the Apps Script editor must be deleted and verified absent before finishing.
 - Old unassigned records and camera coverage are separate concepts; a record can be old but still have snapshot coverage, or recent but outside camera history.
+- `publishBill` enqueues a bill notification only after the publish gate passes. Re-publishing the same allocation does not create a second row; failed or skipped rows are reset to pending for retry.
+- The bill message includes every active car, including zero usage, and has no percentage, total, or payment link. `waBot.enabled` must stay `false` until Phase 2 delivery is approved.
+- The family and owner month selectors no longer offer "all months". Do not reintroduce it: it double-counts bill and month options.
+- Bill periods use `YYYY 年 M 月 D 日 – M 月 D 日` with both years shown on a year boundary.
+- The notification payload is not a place for Drive IDs, Sheet IDs, HMAC secrets, group JIDs, or payment links. Family payloads still exclude all Notifications rows.
+- A future AI bot is a separate Phase 3 design; this sender remains send-only with no inbound handlers.
 
 ## Definition of done
 
