@@ -1374,8 +1374,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { formatStart, formatEnd } from '../src/messages.mjs';
 
-test('formatStart uses HKT 12-hour time', () => {
+test('formatStart uses HKT 24-hour time', () => {
   assert.equal(formatStart({ carName: 'Vigo', startAt: '2026-12-05T02:31:39.555Z' }), '🚗 Vigo 開始充電（10:31）');
+  assert.equal(formatStart({ carName: 'Vigo', startAt: '2026-12-05T14:31:39.555Z' }), '🚗 Vigo 開始充電（22:31）');
 });
 
 test('formatEnd uses one decimal kWh and two decimal cost', () => {
@@ -1433,15 +1434,16 @@ Create `tools/wa-bot/src/messages.mjs`:
 
 ```js
 function hkTime(iso) {
-  const d = new Date(Date.parse(iso) + 8 * 3600000);
-  const hour = d.getUTCHours();
-  const display = hour % 12 || 12;
-  const suffix = hour < 12 ? 'AM' : 'PM';
-  return `${display}:${String(d.getUTCMinutes()).padStart(2, '0')} ${suffix}`;
+  return new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Hong_Kong',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).format(new Date(iso));
 }
 
 export function formatStart(notification) {
-  return `🚗 ${notification.carName} 開始充電（${hkTime(notification.startAt).replace(/ (AM|PM)$/, '')}）`;
+  return `🚗 ${notification.carName} 開始充電（${hkTime(notification.startAt)}）`;
 }
 
 export function formatEnd(notification) {
