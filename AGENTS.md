@@ -201,6 +201,7 @@ Verification after adding a reference:
 - `heartbeatTick` makes one identification attempt per charging episode. Running it by hand sets `HEARTBEAT_ATTEMPTED`, so it cannot be used to retry a failure in the same episode.
 - `heartbeatTick` never runs plate OCR; only a reference-photo VLM match can auto-claim. `vision.engine=off` disables both heartbeat and sync identification.
 - Tesla `charge_start_time` can be the plug-in time. A live claim detected more than an hour later is used as the effective start; the end and peak split are computed from that start, while `teslaStartAt` keeps the Tesla plug-in time.
+- Record thumbnails prefer the suggestion snapshot, then the live claim's evidence file, then the nearest snapshot inside `snapshot.windowMinutes`; a pre-session frame can show the previous car.
 - The Sheet is link-shared by owner choice; it contains plates, feedback, and private evidence links.
 - Saving Apps Script code does not deploy a new version.
 - The live Apps Script project can drift from the repo. A missing `Vision.gs` or an inline copy of its functions in `Code.gs` does not fail deployment; it fails at runtime when `liveClaim` or `identify` runs.
