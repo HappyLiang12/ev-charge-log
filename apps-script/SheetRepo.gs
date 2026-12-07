@@ -27,7 +27,7 @@ var RATES_COLUMNS = [
 var NOTIFICATIONS_COLUMNS = [
   'id', 'eventKey', 'type', 'recordId', 'car', 'carName', 'startAt', 'endAt',
   'kWh', 'cost', 'status', 'attempts', 'lastError', 'createdAt', 'sentAt',
-  LOCAL_STAMP_COLUMN,
+  'payload', LOCAL_STAMP_COLUMN,
 ];
 
 function sheetId_() {
@@ -869,6 +869,14 @@ function normalizeNotificationRow_(row) {
     lastError: String(row.lastError || '').trim(),
     createdAt: isoValue_(row.createdAt) || '',
     sentAt: isoValue_(row.sentAt) || '',
+    payload: (function () {
+      if (!row.payload) return null;
+      try {
+        return JSON.parse(row.payload);
+      } catch (error) {
+        return null;
+      }
+    })(),
   };
 }
 
@@ -914,6 +922,9 @@ function appendNotification_(event) {
     lastError: event.lastError || '',
     createdAt: createdAt,
     sentAt: event.sentAt || '',
+    payload: event.payload === undefined || event.payload === null
+      ? ''
+      : JSON.stringify(event.payload),
   };
   row[LOCAL_STAMP_COLUMN] = hkStamp_(createdAt);
   sheet.appendRow(headerRow_(sheet).map(function (column) {
@@ -921,6 +932,26 @@ function appendNotification_(event) {
     return value === undefined || value === null ? '' : value;
   }));
   return normalizeNotificationRow_(row);
+}
+
+function enqueueNotification_(event) {
+  var existing = event.eventKey ? findNotificationByEventKey_(event.eventKey) : null;
+  if (existing) {
+    if (event.requeueFailed && (existing.status === 'failed' || existing.status === 'skipped')) {
+      var patch = {
+        status: 'pending',
+        attempts: 0,
+        lastError: '',
+        sentAt: '',
+      };
+      if (event.payload !== undefined && event.payload !== null) {
+        patch.payload = JSON.stringify(event.payload);
+      }
+      return updateNotification_(existing.id, patch);
+    }
+    return existing;
+  }
+  return appendNotification_(event);
 }
 
 function updateNotification_(id, patch) {

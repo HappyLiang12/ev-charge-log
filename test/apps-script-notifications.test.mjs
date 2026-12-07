@@ -51,3 +51,71 @@ test('updateNotification_ marks sent and keeps attempts', () => {
   assert.equal(updated.status, 'sent');
   assert.equal(updated.attempts, 1);
 });
+
+test('appendNotification_ round-trips a JSON payload', () => {
+  const env = setup();
+  const payload = {
+    periodStart: '2026-10-03',
+    periodEnd: '2026-11-04',
+    rows: [{ id: 'model3', name: 'Model 3', kWh: 0, amount: 0 }],
+  };
+  const created = env.call('appendNotification_', {
+    id: 'n-bill',
+    eventKey: 'bill:2026-10-03:2026-11-04:fp-1',
+    type: 'bill',
+    status: 'pending',
+    payload,
+  });
+  assert.deepEqual(plain(created.payload), payload);
+  assert.deepEqual(plain(env.call('readNotifications_'))[0].payload, payload);
+});
+
+test('readNotifications_ ignores malformed payload JSON', () => {
+  const env = createAppsScriptEnv({
+    props: { SHEET_ID: 'fake-sheet' },
+    sheets: {
+      Notifications: [
+        ['id', 'eventKey', 'type', 'status', 'payload'],
+        ['n-bad', 'bad:key', 'bill', 'pending', '{not-json'],
+      ],
+    },
+  });
+  const rows = plain(env.call('readNotifications_'));
+  assert.equal(rows[0].payload, null);
+});
+
+test('enqueueNotification_ requeues failed rows and does not duplicate sent rows', () => {
+  const env = setup();
+  env.call('appendNotification_', {
+    id: 'n-1',
+    eventKey: 'bill:2026-10-03:2026-11-04:fp-1',
+    type: 'bill',
+    status: 'failed',
+    attempts: 3,
+    lastError: 'network',
+    payload: { rows: [] },
+  });
+  const requeued = env.call('enqueueNotification_', {
+    eventKey: 'bill:2026-10-03:2026-11-04:fp-1',
+    type: 'bill',
+    status: 'pending',
+    payload: { rows: [{ id: 'model3', kWh: 0, amount: 0 }] },
+    requeueFailed: true,
+  });
+  assert.equal(requeued.id, 'n-1');
+  assert.equal(requeued.status, 'pending');
+  assert.equal(requeued.attempts, 0);
+  assert.equal(requeued.lastError, '');
+  assert.deepEqual(plain(requeued.payload), { rows: [{ id: 'model3', kWh: 0, amount: 0 }] });
+
+  env.call('updateNotification_', 'n-1', { status: 'sent', attempts: 1 });
+  const sent = env.call('enqueueNotification_', {
+    eventKey: 'bill:2026-10-03:2026-11-04:fp-1',
+    type: 'bill',
+    status: 'pending',
+    payload: { rows: [] },
+    requeueFailed: true,
+  });
+  assert.equal(sent.status, 'sent');
+  assert.equal(plain(env.call('readNotifications_')).length, 1);
+});
