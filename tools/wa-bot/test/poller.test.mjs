@@ -91,3 +91,46 @@ test('poller skips the failed ack when only the sent ack fails', async () => {
   assert.equal(sends, 2);
   assert.equal(acks.filter((row) => row.status === 'failed').length, 0);
 });
+
+test('poller dispatches bill notifications through the registry', async () => {
+  const events = [{
+    id: 'n-bill', type: 'bill', status: 'pending',
+    payload: { periodStart: '2026-10-03', periodEnd: '2026-11-04', rows: [] },
+  }];
+  const sent = [];
+  const acks = [];
+  const client = {
+    fetchPending: async () => ({ enabled: true, notifications: events }),
+    ack: async (row) => { acks.push(row); },
+  };
+  const sock = { sendMessage: async (jid, payload) => { sent.push({ jid, text: payload.text }); } };
+  const poller = createPoller({
+    client, sock, groupJid: '120363000000000000@g.us',
+    formatBill: (notification) => `bill:${notification.id}`,
+  });
+  await poller.pollOnce();
+  assert.deepEqual(sent, [{ jid: '120363000000000000@g.us', text: 'bill:n-bill' }]);
+  assert.deepEqual(acks, [{ id: 'n-bill', status: 'sent', error: '' }]);
+});
+
+test('poller never sends an unknown notification type as raw text', async () => {
+  const event = { id: 'n-x', type: 'mystery', status: 'pending' };
+  const sent = [];
+  const acks = [];
+  const client = {
+    fetchPending: async () => ({ enabled: true, notifications: [event] }),
+    ack: async (row) => { acks.push(row); },
+  };
+  const sock = { sendMessage: async () => { sent.push('bad'); } };
+  const poller = createPoller({
+    client, sock, groupJid: '120363000000000000@g.us',
+    now: () => 0,
+    formatStart: () => 'start',
+    formatEnd: () => 'end',
+    formatBill: () => 'bill',
+  });
+  await poller.pollOnce();
+  assert.deepEqual(sent, []);
+  assert.equal(acks[0].status, 'failed');
+  assert.match(acks[0].error, /Unknown notification type: mystery/);
+});
