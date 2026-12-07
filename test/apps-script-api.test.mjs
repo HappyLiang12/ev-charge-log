@@ -1767,9 +1767,78 @@ test('publishBill enqueues one bill notification with active zero cars', () => {
   const signature = crypto.createHmac('sha256', SNAPSHOT_SECRET)
     .update(`outbox\n${at}`).digest('hex');
   const outbox = send(env, { action: 'outbox', at, signature });
-  assert.deepEqual(plain(outbox.notifications[0].payload.rows.map((row) => row.id)), [
+  const pendingBillRows = plain(outbox.notifications).filter((item) => item.type === 'bill');
+  assert.equal(pendingBillRows.length, 2);
+  const changedPending = pendingBillRows.find((item) => (
+    JSON.stringify(item.payload.rows.map((row) => row.amount)) === JSON.stringify([120, 80, 0])
+  ));
+  assert.ok(changedPending, 'the changed allocation is the pending row with 120/80/0');
+  assert.equal(changedPending.eventKey, changedNotes[1].eventKey);
+  assert.deepEqual(changedPending.payload.rows.map((row) => row.id), [
     'vigo', 'ix3', 'model3',
   ]);
+});
+
+test('billNotificationRows_ keeps usage, drops inactive zero cars, and appends active zero cars in Cars order', () => {
+  const env = setup();
+  const allocation = {
+    rows: [
+      { id: 'ix3', name: 'iX3', kWh: 40, amount: 80 },
+      { id: 'leaf', name: 'Leaf', kWh: 10, amount: 20 },
+    ],
+  };
+  const cars = [
+    { id: 'model3', name: 'Model 3', active: true },
+    { id: 'vigo', name: 'Vigo', active: true },
+    { id: 'ix3', name: 'iX3', active: true },
+    { id: 'leaf', name: 'Leaf', active: false },
+    { id: 'spare', name: 'Spare', active: false },
+  ];
+  const rows = plain(env.call('billNotificationRows_', allocation, cars));
+  assert.deepEqual(rows.map((row) => [row.id, row.kWh, row.amount]), [
+    ['ix3', 40, 80],
+    ['leaf', 10, 20],
+    ['model3', 0, 0],
+    ['vigo', 0, 0],
+  ]);
+});
+
+test('billNotificationRows_ never duplicates a zero-usage car or a duplicate Cars row', () => {
+  const env = setup();
+  const allocation = { rows: [{ id: 'model3', name: 'Model 3', kWh: 0, amount: 0 }] };
+  const cars = [
+    { id: 'model3', name: 'Model 3', active: true },
+    { id: 'vigo', name: 'Vigo', active: true },
+    { id: 'vigo', name: 'Vigo duplicate row', active: true },
+    { id: 'constructor', name: 'Constructor', active: true },
+  ];
+  const rows = plain(env.call('billNotificationRows_', allocation, cars));
+  assert.deepEqual(rows.map((row) => [row.id, row.kWh, row.amount]), [
+    ['model3', 0, 0],
+    ['vigo', 0, 0],
+    ['constructor', 0, 0],
+  ]);
+});
+
+test('billNotificationEventKey_ ignores car names so a name-only correction does not re-broadcast', () => {
+  const env = setup();
+  const bill = { periodStart: '2026-10-03', periodEnd: '2026-11-04' };
+  const rows = [
+    { id: 'vigo', name: 'Vigo', kWh: 60, amount: 60 },
+    { id: 'ix3', name: 'iX3', kWh: 40, amount: 40 },
+  ];
+  const renamed = [
+    { id: 'vigo', name: 'Vigo (new plate)', kWh: 60, amount: 60 },
+    { id: 'ix3', name: 'iX3 Long Range', kWh: 40, amount: 40 },
+  ];
+  const key = env.call('billNotificationEventKey_', bill, rows);
+  assert.match(key, /^bill:2026-10-03:2026-11-04:[0-9a-f]{64}$/);
+  assert.equal(env.call('billNotificationEventKey_', bill, renamed), key);
+  assert.equal(env.call('billNotificationEventKey_', bill, renamed.slice().reverse()), key);
+  assert.notEqual(
+    env.call('billNotificationEventKey_', bill, [{ id: 'vigo', name: 'Vigo', kWh: 60, amount: 61 }]),
+    key,
+  );
 });
 
 test('publishBill does not enqueue when blocked or when enqueue throws', () => {

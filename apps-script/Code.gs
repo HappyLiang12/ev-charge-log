@@ -1033,12 +1033,13 @@ function billNotificationRows_(allocation, cars) {
   var rows = (allocation.rows || []).map(function (row) {
     return { id: row.id, name: row.name, kWh: row.kWh, amount: row.amount };
   });
-  var seen = {};
+  var seen = Object.create(null);
   for (var i = 0; i < rows.length; i += 1) seen[rows[i].id] = true;
   for (var c = 0; c < (cars || []).length; c += 1) {
     var car = cars[c];
     if (!car || !car.active || seen[car.id]) continue;
     rows.push({ id: car.id, name: car.name || car.id, kWh: 0, amount: 0 });
+    seen[car.id] = true;
   }
   return rows;
 }
