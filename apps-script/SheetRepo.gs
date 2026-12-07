@@ -943,6 +943,9 @@ function enqueueNotification_(event) {
         attempts: 0,
         lastError: '',
         sentAt: '',
+        // outboxAction_ skips pending rows whose createdAt is over 24h old, so a
+        // retry must look fresh or the outbox would re-skip it immediately.
+        createdAt: new Date().toISOString(),
       };
       if (event.payload !== undefined && event.payload !== null) {
         patch.payload = JSON.stringify(event.payload);
