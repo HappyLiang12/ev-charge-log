@@ -51,7 +51,7 @@ Useful invariants:
 - Response envelope is `ok: true`.
 - Record IDs and Tesla keys are unique.
 - Completed records have positive kWh/duration and peak + off-peak equals kWh.
-- Tesla start/end order and duration are consistent.
+- Tesla start/end order and duration are consistent; for a live claim detected more than an hour after Tesla's plug-in time, compare duration against `startAt` + effective end, not `teslaStartAt`.
 - `日期` and `時間` match `startAt` in Asia/Hong_Kong.
 - Family payloads omit `evidenceUrl`, `suggestionEngine`, and `suggestionSnapshotId`.
 - Latest snapshot age, `snapshotCoverage`, and live charger status are plausible for the current time.
@@ -200,6 +200,7 @@ Verification after adding a reference:
 - `waBot.enabled` defaults to `false` and has no effect until the sender is deployed; keep it `false` and expect pending rows until the owner approves Phase 2 delivery.
 - `heartbeatTick` makes one identification attempt per charging episode. Running it by hand sets `HEARTBEAT_ATTEMPTED`, so it cannot be used to retry a failure in the same episode.
 - `heartbeatTick` never runs plate OCR; only a reference-photo VLM match can auto-claim. `vision.engine=off` disables both heartbeat and sync identification.
+- Tesla `charge_start_time` can be the plug-in time. A live claim detected more than an hour later is used as the effective start; the end and peak split are computed from that start, while `teslaStartAt` keeps the Tesla plug-in time.
 - The Sheet is link-shared by owner choice; it contains plates, feedback, and private evidence links.
 - Saving Apps Script code does not deploy a new version.
 - The live Apps Script project can drift from the repo. A missing `Vision.gs` or an inline copy of its functions in `Code.gs` does not fail deployment; it fails at runtime when `liveClaim` or `identify` runs.

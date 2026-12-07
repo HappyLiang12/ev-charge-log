@@ -111,6 +111,20 @@ function splitPeakKwh_(startIso, durationSec, kwh, peakStart, peakEnd, factor) {
   return { peakKWh: round6_(peakKWh), offPeakKWh: round6_(energy - peakKWh) };
 }
 
+// A live claim detected well after Tesla's recorded start is the effective
+// start for this session; later split/reassign paths must use the same time.
+function effectiveStartIso_(record) {
+  if (!record) return '';
+  var start = record.startAt;
+  var teslaStart = record.teslaStartAt;
+  if (record.source === 'tesla+live'
+    && validIso_(start) && validIso_(teslaStart)
+    && Date.parse(start) - Date.parse(teslaStart) > LIVE_CLAIM_PLUGIN_GAP_MS_) {
+    return start;
+  }
+  return teslaStart || start;
+}
+
 function carPeakFactorMap_(cars) {
   var map = {};
   for (var i = 0; i < (cars || []).length; i += 1) {

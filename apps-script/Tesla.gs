@@ -3,6 +3,10 @@ var DEFAULT_TESLA_BASE_URL_ = 'https://fleet-api.prd.na.vn.cloud.tesla.com';
 var TESLA_SCOPE_ = 'openid offline_access energy_device_data';
 var TESLA_MAX_LOOKBACK_DAYS_ = 90;
 var TESLA_INIT_LOOKBACK_DAYS_ = 30;
+// Tesla charge_start_time can be the plug-in time, not the charge start. A
+// heartbeat detection arrives within the 30-minute off-peak interval, so a
+// larger gap means the live claim is the better effective start.
+var LIVE_CLAIM_PLUGIN_GAP_MS_ = 60 * 60 * 1000;
 
 function scriptProperty_(key) {
   return PropertiesService.getScriptProperties().getProperty(key);
@@ -455,8 +459,14 @@ function syncApply_(sessions, nowIso) {
         }
       }
       if (liveClaim) {
+        var claimStartMs = Date.parse(liveClaim.startAt);
+        var effectiveStartMs = claimStartMs - sessionStartMs > LIVE_CLAIM_PLUGIN_GAP_MS_
+          ? claimStartMs
+          : sessionStartMs;
+        var effectiveStartIso = new Date(effectiveStartMs).toISOString();
+        var effectiveEndIso = new Date(effectiveStartMs + session.durationSec * 1000).toISOString();
         var liveSplit = splitPeakKwh_(
-          session.startAt,
+          effectiveStartIso,
           session.durationSec,
           session.kWh,
           peakStart,
@@ -464,13 +474,13 @@ function syncApply_(sessions, nowIso) {
           peakFactorFor_(carFactors, liveClaim.car),
         );
         var liveFilled = updateLog_(liveClaim.id, {
-          startAt: session.startAt,
-          date: hkDateString_(session.startAt),
-          time: hkTimeString_(session.startAt),
+          startAt: effectiveStartIso,
+          date: hkDateString_(effectiveStartIso),
+          time: hkTimeString_(effectiveStartIso),
           kWh: session.kWh,
           durationSec: session.durationSec,
           teslaStartAt: session.startAt,
-          teslaEndAt: session.endAt,
+          teslaEndAt: effectiveEndIso,
           peakKWh: liveSplit.peakKWh,
           offPeakKWh: liveSplit.offPeakKWh,
           teslaKey: session.teslaKey,

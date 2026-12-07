@@ -225,7 +225,7 @@ function heartbeatClaim_(match, snapshot, nowMs) {
 // so a session assigned after completion never produces an end-only message.
 function notificationCost_(record, rates) {
   if (!record || record.kWh === null || record.kWh === undefined) return null;
-  var rate = selectRateRow_(hkMonth_(record.teslaStartAt || record.startAt), rates);
+  var rate = selectRateRow_(hkMonth_(effectiveStartIso_(record)), rates);
   if (!rate) return null;
   var offRate = Number(rate.basicOffPeak) + Number(rate.fuelAdjustment) - Number(rate.rebate);
   var peakRate = Number(rate.basicPeak) + Number(rate.fuelAdjustment) - Number(rate.rebate);
@@ -244,7 +244,7 @@ function enqueueEndNotification_(record) {
     recordId: record.id,
     car: record.car,
     carName: (car && car.name) || record.car,
-    startAt: record.teslaStartAt || record.startAt,
+    startAt: effectiveStartIso_(record),
     endAt: record.teslaEndAt || record.endAt || '',
     kWh: record.kWh,
     cost: notificationCost_(record, readRates_()),
