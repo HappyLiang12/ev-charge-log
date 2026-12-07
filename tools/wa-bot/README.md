@@ -103,12 +103,14 @@ Baileys logger, or stops passing `config.groupJid` to the poller.
 `WA_AUTH_DIR=/data/auth` and its entrypoint sources `/data/.env` when present,
 so secrets and Baileys auth stay outside the image.
 
-1. Build/push the image with the `wa-bot-image` GitHub Actions workflow.
-   It publishes `ghcr.io/happylian12/ev-charge-log-wa-bot:<sha>`.
+1. Build the image through homelab Path A:
+   `local_app_build(name="ev-wa-bot", repo_url="https://github.com/HappyLiang12/ev-charge-log.git", ref="<ref>", dockerfile_path="tools/wa-bot/Dockerfile", context_dir="tools/wa-bot", tag="dev")`.
+   `local_app_build` normalizes Docker build-context text files to LF and
+   fails before Docker if CRLF remains.
 2. On HAPPY, keep the mounted data at `C:\homelab\data\ev-wa-bot`:
    - `.env` with `WA_API_URL`, `RELAY_HMAC_SECRET`, and `WA_GROUP_JID`
    - `auth/` copied from the existing sender, or a fresh pairing
-3. Deploy with homelab `local_app_deploy(name="ev-wa-bot", image="ghcr.io/happylian12/ev-charge-log-wa-bot:<sha>", port=8080, volumes=["C:\\homelab\\data\\ev-wa-bot:/data"])`.
+3. Deploy with homelab `local_app_deploy(name="ev-wa-bot", image="homelab/ev-wa-bot:dev", pull_policy="never", volumes=["C:\\homelab\\data\\ev-wa-bot:/data"])`.
 4. Stop the old Windows/Mac/Pi sender before starting the container; only one
    sender may run. Watch `local_app_logs(name="ev-wa-bot")` for the pairing QR.
 5. Keep `waBot.enabled=false` until the owner approves Phase 2 delivery.
