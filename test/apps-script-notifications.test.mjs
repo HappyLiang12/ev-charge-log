@@ -1,8 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import { createAppsScriptEnv } from './fake-apps-script.mjs';
 
 const plain = (value) => JSON.parse(JSON.stringify(value));
+const OUTBOX_SECRET = 'test-outbox-secret';
+
+function signedOutbox(env) {
+  const at = new Date().toISOString();
+  const signature = crypto.createHmac('sha256', OUTBOX_SECRET).update(`outbox\n${at}`).digest('hex');
+  return plain(env.call('outboxAction_', { action: 'outbox', at, signature }));
+}
 
 function setup() {
   return createAppsScriptEnv({
@@ -118,4 +126,46 @@ test('enqueueNotification_ requeues failed rows and does not duplicate sent rows
   });
   assert.equal(sent.status, 'sent');
   assert.equal(plain(env.call('readNotifications_')).length, 1);
+});
+
+test('enqueueNotification_ requeues a skipped row with a fresh createdAt so the outbox delivers it', () => {
+  const env = createAppsScriptEnv({
+    props: { SHEET_ID: 'fake-sheet', RELAY_HMAC_SECRET: OUTBOX_SECRET },
+    sheets: {
+      Notifications: [['id', 'eventKey', 'type', 'status', 'attempts']],
+      Config: [['key', 'value', 'updatedAt', 'notes'], ['waBot.enabled', 'true', '', '']],
+    },
+  });
+  const eventKey = 'bill:2026-10-03:2026-11-04:fp-1';
+  env.call('appendNotification_', {
+    id: 'n-bill',
+    eventKey,
+    type: 'bill',
+    status: 'pending',
+    payload: { rows: [{ id: 'model3', kWh: 0, amount: 0 }] },
+    createdAt: new Date(Date.now() - 25 * 60 * 60 * 1000).toISOString(),
+  });
+
+  // The stale sweep turns the old pending row into skipped and withholds it.
+  assert.deepEqual(signedOutbox(env).notifications, []);
+  assert.equal(plain(env.call('findNotificationByEventKey_', eventKey)).status, 'skipped');
+
+  const requeued = env.call('enqueueNotification_', {
+    eventKey,
+    type: 'bill',
+    status: 'pending',
+    payload: { rows: [{ id: 'model3', kWh: 500, amount: 100 }] },
+    requeueFailed: true,
+  });
+  assert.equal(requeued.status, 'pending');
+  assert.ok(
+    Date.now() - Date.parse(requeued.createdAt) < 5000,
+    `requeued createdAt should be fresh, got ${requeued.createdAt}`,
+  );
+
+  const outbox = signedOutbox(env);
+  assert.deepEqual(outbox.notifications.map((row) => row.id), ['n-bill']);
+  assert.deepEqual(plain(outbox.notifications[0].payload), { rows: [{ id: 'model3', kWh: 500, amount: 100 }] });
+  // The delivered row must not be re-skipped by the same call's sweep.
+  assert.equal(plain(env.call('findNotificationByEventKey_', eventKey)).status, 'pending');
 });
