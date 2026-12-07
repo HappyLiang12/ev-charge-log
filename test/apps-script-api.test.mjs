@@ -1800,6 +1800,14 @@ test('publishBill does not enqueue when blocked or when enqueue throws', () => {
   assert.equal(published.ok, true);
   assert.equal(published.notificationQueued, false);
   assert.equal(plain(env.call('readNotifications_')).filter((row) => row.type === 'bill').length, 0);
+  // ok:true alone is the generic doPost envelope, so prove the publish happened
+  // even though the enqueue threw: the response bill and the stored bill must
+  // both carry a publishedAt timestamp.
+  assert.ok(published.bill && published.bill.publishedAt, 'published bill should carry publishedAt');
+  const storedBill = plain(env.call('readBills_')).filter(
+    (row) => row.periodStart === bill.periodStart && row.periodEnd === bill.periodEnd,
+  )[0];
+  assert.ok(storedBill && storedBill.publishedAt, 'stored bill should remain published after enqueue failure');
 });
 
 const SNAPSHOT_SECRET = 'test-relay-secret';
