@@ -1683,6 +1683,125 @@ test('publishBill blocks unassigned sessions and family sees only published shar
   assert.equal(receive(env, { owner: '1' }).bills[0].publishedAt, '');
 });
 
+test('publishBill enqueues one bill notification with active zero cars', () => {
+  const env = setup({
+    props: { RELAY_HMAC_SECRET: SNAPSHOT_SECRET },
+    sheets: {
+      Cars: [
+        CARS_HEADER,
+        ['vigo', 'Vigo', 'TRUE', 'x'],
+        ['ix3', 'iX3', 'TRUE', 'x'],
+        ['model3', 'Model 3', 'TRUE', 'x'],
+        ['leaf', 'Leaf', 'FALSE', 'x'],
+      ],
+      Log: [
+        LOG_HEADER,
+        ['vigo-1', '2026-10-10T10:00:00.000Z', '2026-10-10', '18:00', 'vigo', 60, 3600,
+          '2026-10-10T10:00:00.000Z', '2026-10-10T11:00:00.000Z', 0, 60, 'din:vigo-1', 'tesla'],
+        ['ix3-1', '2026-10-11T10:00:00.000Z', '2026-10-11', '18:00', 'ix3', 40, 3600,
+          '2026-10-11T10:00:00.000Z', '2026-10-11T11:00:00.000Z', 0, 40, 'din:ix3-1', 'tesla'],
+      ],
+      Rates: [RATES_HEADER, rateRowFor('2026-10-10T10:00:00.000Z')],
+      Snapshots: [SNAPSHOTS_HEADER],
+    },
+  });
+  const bill = {
+    periodStart: '2026-10-03',
+    periodEnd: '2026-11-04',
+    cutoff: '2026-11-04T22:59:27+08:00',
+    units: 100,
+    peakKWh: 0,
+    offPeakKWh: 100,
+    total: 100,
+  };
+  assert.equal(send(env, { action: 'bill', bill }).ok, true);
+  const published = send(env, {
+    action: 'publishBill', periodStart: bill.periodStart, periodEnd: bill.periodEnd,
+  });
+  assert.equal(published.ok, true);
+  assert.equal(published.notificationQueued, true);
+
+  const notes = plain(env.call('readNotifications_')).filter((row) => row.type === 'bill');
+  assert.equal(notes.length, 1);
+  assert.match(notes[0].eventKey, /^bill:2026-10-03:2026-11-04:[0-9a-f]{64}$/);
+  assert.deepEqual(notes[0].payload.rows.map((row) => [row.id, row.kWh, row.amount]), [
+    ['vigo', 60, 60],
+    ['ix3', 40, 40],
+    ['model3', 0, 0],
+  ]);
+
+  const again = send(env, {
+    action: 'publishBill', periodStart: bill.periodStart, periodEnd: bill.periodEnd,
+  });
+  assert.equal(again.ok, true);
+  assert.equal(plain(env.call('readNotifications_')).filter((row) => row.type === 'bill').length, 1);
+
+  env.call('updateNotification_', notes[0].id, {
+    status: 'failed', attempts: 3, lastError: 'network',
+  });
+  const retried = send(env, {
+    action: 'publishBill', periodStart: bill.periodStart, periodEnd: bill.periodEnd,
+  });
+  assert.equal(retried.ok, true);
+  const retriedNotes = plain(env.call('readNotifications_')).filter((row) => row.type === 'bill');
+  assert.equal(retriedNotes.length, 1);
+  assert.equal(retriedNotes[0].status, 'pending');
+  assert.equal(retriedNotes[0].attempts, 0);
+  assert.equal(retriedNotes[0].lastError, '');
+
+  assert.equal(send(env, { action: 'bill', bill: { ...bill, total: 200 } }).ok, true);
+  const changed = send(env, {
+    action: 'publishBill', periodStart: bill.periodStart, periodEnd: bill.periodEnd,
+  });
+  assert.equal(changed.ok, true);
+  const changedNotes = plain(env.call('readNotifications_')).filter((row) => row.type === 'bill');
+  assert.equal(changedNotes.length, 2);
+  assert.notEqual(changedNotes[1].eventKey, notes[0].eventKey);
+  assert.deepEqual(changedNotes[1].payload.rows.map((row) => [row.id, row.amount]), [
+    ['vigo', 120],
+    ['ix3', 80],
+    ['model3', 0],
+  ]);
+
+  const at = new Date().toISOString();
+  const signature = crypto.createHmac('sha256', SNAPSHOT_SECRET)
+    .update(`outbox\n${at}`).digest('hex');
+  const outbox = send(env, { action: 'outbox', at, signature });
+  assert.deepEqual(plain(outbox.notifications[0].payload.rows.map((row) => row.id)), [
+    'vigo', 'ix3', 'model3',
+  ]);
+});
+
+test('publishBill does not enqueue when blocked or when enqueue throws', () => {
+  const env = setup({
+    sheets: {
+      Cars: [CARS_HEADER, ['vigo', 'Vigo', 'TRUE', 'x']],
+      Log: [
+        LOG_HEADER,
+        ['u-1', '2026-10-12T10:00:00.000Z', '2026-10-12', '18:00', 'unassigned', 20, 3600,
+          '2026-10-12T10:00:00.000Z', '2026-10-12T11:00:00.000Z', 0, 20, 'din:u-1', 'tesla'],
+      ],
+      Rates: [RATES_HEADER, rateRowFor('2026-10-12T10:00:00.000Z')],
+      Snapshots: [SNAPSHOTS_HEADER],
+    },
+  });
+  const bill = {
+    periodStart: '2026-10-03', periodEnd: '2026-11-04', cutoff: '2026-11-04T22:59:27+08:00',
+    units: 100, peakKWh: 0, offPeakKWh: 100, total: 100,
+  };
+  send(env, { action: 'bill', bill });
+  const blocked = send(env, { action: 'publishBill', periodStart: bill.periodStart, periodEnd: bill.periodEnd });
+  assert.equal(blocked.ok, false);
+  assert.equal(plain(env.call('readNotifications_')).filter((row) => row.type === 'bill').length, 0);
+
+  send(env, { action: 'claim', car: 'vigo', id: 'u-1' });
+  env.run("enqueueNotification_ = function () { throw new Error('notification down'); };");
+  const published = send(env, { action: 'publishBill', periodStart: bill.periodStart, periodEnd: bill.periodEnd });
+  assert.equal(published.ok, true);
+  assert.equal(published.notificationQueued, false);
+  assert.equal(plain(env.call('readNotifications_')).filter((row) => row.type === 'bill').length, 0);
+});
+
 const SNAPSHOT_SECRET = 'test-relay-secret';
 
 function snapshotBody(overrides = {}) {

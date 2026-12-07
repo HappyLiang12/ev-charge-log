@@ -86,6 +86,16 @@ function hmacHex_(text, secret) {
   return out;
 }
 
+function sha256Hex_(text) {
+  var bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, String(text));
+  var out = '';
+  for (var i = 0; i < bytes.length; i += 1) {
+    var value = (bytes[i] + 256) % 256;
+    out += (value < 16 ? '0' : '') + value.toString(16);
+  }
+  return out;
+}
+
 function snapshotCanonical_(data) {
   return [
     String(data.id || ''),
@@ -1019,6 +1029,29 @@ function billAction_(data) {
   return { bill: bill, calibration: calibration };
 }
 
+function billNotificationRows_(allocation, cars) {
+  var rows = (allocation.rows || []).map(function (row) {
+    return { id: row.id, name: row.name, kWh: row.kWh, amount: row.amount };
+  });
+  var seen = {};
+  for (var i = 0; i < rows.length; i += 1) seen[rows[i].id] = true;
+  for (var c = 0; c < (cars || []).length; c += 1) {
+    var car = cars[c];
+    if (!car || !car.active || seen[car.id]) continue;
+    rows.push({ id: car.id, name: car.name || car.id, kWh: 0, amount: 0 });
+  }
+  return rows;
+}
+
+function billNotificationEventKey_(bill, rows) {
+  var canonical = rows.slice().sort(function (a, b) {
+    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+  }).map(function (row) {
+    return [row.id, row.kWh, row.amount];
+  });
+  return 'bill:' + bill.periodStart + ':' + bill.periodEnd + ':' + sha256Hex_(JSON.stringify(canonical));
+}
+
 function publishBillAction_(data) {
   var periodStart = dateOnlyValue_(data && data.periodStart);
   var periodEnd = dateOnlyValue_(data && data.periodEnd);
@@ -1032,15 +1065,32 @@ function publishBillAction_(data) {
     }
   }
   if (!bill) throw new Error('Unknown bill period');
-  var allocation = billAllocation_(bill, readLog_(), readCars_());
+  var cars = readCars_();
+  var allocation = billAllocation_(bill, readLog_(), cars);
   if (allocation.unassignedCount > 0) {
     throw new Error('Cannot publish: ' + allocation.unassignedCount + ' unassigned session(s) in this bill period');
   }
   if (!(allocation.loggedKWh > 0)) throw new Error('Cannot publish: no assigned sessions in this bill period');
-  var publishedAt = new Date().toISOString();
+  var publishedBill = updateBillPublished_(periodStart, periodEnd, new Date().toISOString());
+  var notificationQueued = false;
+  try {
+    var rows = billNotificationRows_(allocation, cars);
+    enqueueNotification_({
+      type: 'bill',
+      eventKey: billNotificationEventKey_(bill, rows),
+      payload: { periodStart: bill.periodStart, periodEnd: bill.periodEnd, rows: rows },
+      status: 'pending',
+      requeueFailed: true,
+    });
+    notificationQueued = true;
+  } catch (notificationError) {
+    cleanupWarn_('bill notification enqueue failed for ' + periodStart + '..' + periodEnd + ': '
+      + String((notificationError && notificationError.message) || notificationError));
+  }
   return {
-    bill: updateBillPublished_(periodStart, periodEnd, publishedAt),
+    bill: publishedBill,
     allocation: { loggedKWh: allocation.loggedKWh, unassignedCount: 0 },
+    notificationQueued: notificationQueued,
   };
 }
 
