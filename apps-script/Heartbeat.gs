@@ -2,6 +2,8 @@
 // polls pending rows and acknowledges delivery; both calls are HMAC signed with
 // RELAY_HMAC_SECRET and bounded by SNAPSHOT_MAX_AGE_MS_ like the other relay calls.
 
+var NOTIFICATION_STALE_AFTER_MS_ = 24 * 60 * 60 * 1000;
+
 function outboxAction_(data) {
   var at = String(data.at || '');
   var secret = scriptProperty_('RELAY_HMAC_SECRET');
@@ -10,9 +12,22 @@ function outboxAction_(data) {
   var expected = hmacHex_('outbox\n' + at, secret);
   if (String(data.signature || '') !== expected) throw new Error('Invalid signature');
   var config = readConfigMap_().values;
+  var now = Date.now();
+  var pending = [];
+  var rows = readNotifications_();
+  for (var i = 0; i < rows.length; i += 1) {
+    var row = rows[i];
+    if (row.status !== 'pending') continue;
+    var createdAt = Date.parse(row.createdAt);
+    if (isFinite(createdAt) && now - createdAt > NOTIFICATION_STALE_AFTER_MS_) {
+      updateNotification_(row.id, { status: 'skipped' });
+    } else {
+      pending.push(row);
+    }
+  }
   return {
     enabled: configBool_(config, 'waBot.enabled', false),
-    notifications: readNotifications_().filter(function (row) { return row.status === 'pending'; }),
+    notifications: pending,
   };
 }
 

@@ -2988,6 +2988,29 @@ test('outbox action requires a valid signature and returns pending rows', () => 
   assert.equal(result.notifications.length, 1);
 });
 
+test('outbox marks pending rows older than 24 hours skipped and returns only fresh rows', () => {
+  const at = new Date().toISOString();
+  const signature = crypto.createHmac('sha256', SNAPSHOT_SECRET)
+    .update(`outbox\n${at}`).digest('hex');
+  const ago = (ms) => new Date(Date.now() - ms).toISOString();
+  const env = setup({
+    props: { RELAY_HMAC_SECRET: SNAPSHOT_SECRET },
+    sheets: {
+      Notifications: [
+        ['id', 'eventKey', 'type', 'recordId', 'car', 'carName', 'startAt', 'status', 'attempts', 'lastError', 'createdAt'],
+        ['n-stale', 'live-old:start', 'start', 'live-old', 'vigo', 'Vigo', '2026-12-05T02:31:39.555Z', 'pending', 0, '', ago(25 * 60 * 60 * 1000)],
+        ['n-fresh', 'live-new:start', 'start', 'live-new', 'vigo', 'Vigo', '2026-12-05T02:41:39.555Z', 'pending', 0, '', ago(23 * 60 * 60 * 1000)],
+      ],
+      Config: [['key', 'value', 'updatedAt', 'notes'], ['waBot.enabled', 'true', '', '']],
+    },
+  });
+  const result = send(env, { action: 'outbox', at, signature });
+  assert.deepEqual(plain(result.notifications).map((item) => item.id), ['n-fresh']);
+  const rows = plain(env.call('readNotifications_'));
+  assert.equal(rows.find((row) => row.id === 'n-stale').status, 'skipped');
+  assert.equal(rows.find((row) => row.id === 'n-fresh').status, 'pending');
+});
+
 test('outbox reads waBot.enabled as a case-insensitive config boolean', () => {
   const outboxEnabled = (value) => {
     const at = new Date().toISOString();

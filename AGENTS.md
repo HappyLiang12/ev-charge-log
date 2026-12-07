@@ -4,7 +4,7 @@ Repository-specific instructions for AI agents working on EV Charge Log.
 
 ## Scope
 
-This repo is a static frontend plus a Google Apps Script backend, Google Sheet storage, and a Raspberry Pi CCTV relay. Read `README.md` before changing behavior. Phase 1 of the WhatsApp notification plan (automatic start claim and the `Notifications` outbox) is implemented; Phase 2 (the Pi Baileys sender) is not, and must not start before the owner accepts the Phase 1 live verification. The files under `docs/superpowers/specs/` and `docs/superpowers/plans/` are design history; they are useful context but are not proof of the current deployed state.
+This repo is a static frontend plus a Google Apps Script backend, Google Sheet storage, and a Raspberry Pi CCTV relay. Read `README.md` before changing behavior. Phase 1 (automatic start claim and the `Notifications` outbox) is implemented. The Phase 2 sender code is merged under `tools/wa-bot/`, but it is not deployed or enabled; do not start production group delivery until the Windows and Pi sender checks pass. The files under `docs/superpowers/specs/` and `docs/superpowers/plans/` are design history; they are useful context but are not proof of the current deployed state.
 
 ## Source of truth
 
@@ -64,11 +64,11 @@ Useful invariants:
 - `HEARTBEAT_PLAN` is a Script Property holding JSON with `highHours`, `highMinutes`, and `lowMinutes`. Confirm those keys exist and the hours are plausible for Asia/Hong_Kong. Never print the whole property bag or any secret.
 - `HEARTBEAT_LAST_CHECK_AT`, `HEARTBEAT_EPISODE`, and `HEARTBEAT_ATTEMPTED` are episode state. A manual `heartbeatTick` run consumes the one attempt for the current episode; do not use a manual run to retry a failed identification in the same episode.
 - When an active episode transitions to idle, `heartbeatTick` runs one full sync immediately to enqueue the end notification; the 30-minute `scheduledSync` remains the fallback. A failed end sync is logged and must not make the trigger throw.
-- `outbox` returns only `status=pending` rows and the `waBot.enabled` flag. `ackNotification` accepts `sent` or `failed`; a failed ack keeps the row `pending` until `attempts` reaches 3, then marks it `failed`.
+- `outbox` returns only fresh `status=pending` rows and the `waBot.enabled` flag; pending rows older than 24 hours are marked `skipped` and excluded. `ackNotification` accepts `sent` or `failed`; a failed ack keeps the row `pending` until `attempts` reaches 3, then marks it `failed`.
 - Both actions are HMAC-SHA256 signed with `RELAY_HMAC_SECRET` and reject a missing/invalid signature or a timestamp outside ±10 minutes. They are Pi-only, not family APIs.
-- Notification invariants: `eventKey` is unique; a `start` row exists only after a `source=live` claim; an `end` row exists only when the same record already has a `start` row; a failed identification writes neither a claim nor a row; a session claimed or assigned after completion writes no `end` row.
+- Notification invariants: `eventKey` is unique; a `start` row exists only after a `source=live` claim; an `end` row exists only when the same record already has a `start` row; a failed identification writes neither a claim nor a row; a session claimed or assigned after completion writes no `end` row; a stale pending row is marked `skipped` and never delivered.
 - Family and owner payloads never include notification rows.
-- `waBot.enabled` defaults to `false` and has no effect in Phase 1 because no sender exists; pending rows are expected.
+- `waBot.enabled` defaults to `false` and has no effect until the sender is deployed; keep it `false` and expect pending rows until the owner approves Phase 2 delivery.
 
 Do not treat the family UI filter as backend scope. Family unassigned payloads exclude archived records, but the server still returns unarchived unassigned rows to family clients and the UI applies the 30-day display window.
 
@@ -145,7 +145,7 @@ Live verification (record actual results, not expectations):
 - A failed identification creates no claim and no notification.
 - `vision.engine=off` creates no claim and calls no provider.
 
-Freeze the plan after verification. Do not begin Phase 2 until the owner explicitly accepts the Phase 1 results. Phase 1 does not install Baileys, set a group JID, or enable `waBot.enabled`.
+Freeze the plan after verification. Do not deploy or enable the Phase 2 sender until the owner accepts the Phase 1 results and the Windows/Pi sender checks. Phase 1 does not install Baileys, set a group JID, or enable `waBot.enabled`.
 
 ## WhatsApp isolation (Phase 2)
 
@@ -197,7 +197,7 @@ Verification after adding a reference:
 
 - `?latest=1` must not return `driveUrl` or `driveFileId`; family clients receive only id, capture time, dimensions, and crop.
 - Family and owner payloads must not include `Notifications` rows; `outbox`/`ackNotification` are signed Pi interfaces, not family APIs.
-- `waBot.enabled` defaults to `false` and has no effect in Phase 1: there is no sender, so outbox rows stay `pending` by design.
+- `waBot.enabled` defaults to `false` and has no effect until the sender is deployed; keep it `false` and expect pending rows until the owner approves Phase 2 delivery.
 - `heartbeatTick` makes one identification attempt per charging episode. Running it by hand sets `HEARTBEAT_ATTEMPTED`, so it cannot be used to retry a failure in the same episode.
 - `heartbeatTick` never runs plate OCR; only a reference-photo VLM match can auto-claim. `vision.engine=off` disables both heartbeat and sync identification.
 - The Sheet is link-shared by owner choice; it contains plates, feedback, and private evidence links.
