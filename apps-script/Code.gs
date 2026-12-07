@@ -461,21 +461,23 @@ function driveFileIdFromUrl_(url) {
 
 function resolveRecordSnapshot_(record, snapshots) {
   var rows = snapshots || [];
+  var target = Date.parse(effectiveStartIso_(record));
+  if (isNaN(target)) return null;
+  var windowMs = configInt_(readConfigMap_().values, 'snapshot.windowMinutes', 10) * 60 * 1000;
   var evidenceId = String(record.suggestionSnapshotId || '');
   if (evidenceId) {
     for (var i = 0; i < rows.length; i += 1) {
-      if (rows[i].id === evidenceId) return rows[i];
+      if (rows[i].id === evidenceId && Date.parse(rows[i].capturedAt) >= target) return rows[i];
     }
   }
   var evidenceFileId = driveFileIdFromUrl_(record.evidenceUrl);
   if (evidenceFileId) {
     for (var e = 0; e < rows.length; e += 1) {
-      if (rows[e].driveFileId === evidenceFileId) return rows[e];
+      if (rows[e].driveFileId === evidenceFileId && Date.parse(rows[e].capturedAt) >= target) return rows[e];
     }
   }
-  var target = Date.parse(effectiveStartIso_(record));
-  if (isNaN(target)) return null;
-  var windowMs = configInt_(readConfigMap_().values, 'snapshot.windowMinutes', 10) * 60 * 1000;
+  var after = snapshotsAfterStart_(rows, target, windowMs);
+  if (after.length) return after[0];
   var best = null;
   var bestDelta = Infinity;
   for (var j = 0; j < rows.length; j += 1) {
@@ -492,7 +494,7 @@ function resolveRecordSnapshot_(record, snapshots) {
 function recordImagePayload_(recordId) {
   var id = String(recordId || '');
   if (!id) throw new Error('Unknown record');
-  var cacheKey = 'recordImg:v3:' + id;
+  var cacheKey = 'recordImg:v4:' + id;
   var cache = null;
   var resolved = null;
   try {

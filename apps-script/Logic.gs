@@ -125,6 +125,19 @@ function effectiveStartIso_(record) {
   return teslaStart || start;
 }
 
+// Prefer the first frame after charging starts: a frame just before plug-in may
+// show the previous car still parked.
+function snapshotsAfterStart_(snapshots, target, windowMs) {
+  if (!isFinite(target)) return [];
+  return (snapshots || []).filter(function (snapshot) {
+    var at = Date.parse(snapshot.capturedAt);
+    return !isNaN(at) && at >= target && at <= target + windowMs;
+  }).sort(function (a, b) {
+    var delta = Date.parse(a.capturedAt) - Date.parse(b.capturedAt);
+    return delta !== 0 ? delta : String(a.id).localeCompare(String(b.id));
+  });
+}
+
 function carPeakFactorMap_(cars) {
   var map = {};
   for (var i = 0; i < (cars || []).length; i += 1) {
