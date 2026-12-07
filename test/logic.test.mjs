@@ -31,6 +31,7 @@ import {
   filterByMonth,
   recentRecords,
   billPeriodValue,
+  formatBillPeriodLabel,
   filterByPeriod,
   selectRate,
   computeCost,
@@ -238,7 +239,7 @@ test('merge, month filtering, and default month use startAt', () => {
   assert.equal(filterByMonth([older, newer], 'all').length, 2);
   assert.equal(defaultMonth([older, newer], new Date('2026-11-14T00:00:00.000Z')), '2026-11');
   assert.equal(defaultMonth([older], new Date('2026-12-14T00:00:00.000Z')), '2026-11');
-  assert.equal(defaultMonth([], new Date('2026-12-14T00:00:00.000Z')), 'all');
+  assert.equal(defaultMonth([], new Date('2026-12-14T00:00:00.000Z')), '2026-12');
 });
 
 test('selectRate prefers the exact month then the latest earlier month', () => {
@@ -305,6 +306,17 @@ test('billPeriodValue and filterByPeriod select by month, all, and bill cutoff',
     ['start', 'inside'],
   );
   assert.deepEqual(filterByPeriod(rows, 'bill:2026-01-01:2026-01-02', [billFixture]), []);
+});
+
+test('formatBillPeriodLabel uses Chinese dates and omits a repeated year', () => {
+  assert.equal(
+    formatBillPeriodLabel('2026-10-03', '2026-11-04'),
+    '2026 年 10 月 3 日 – 11 月 4 日',
+  );
+  assert.equal(
+    formatBillPeriodLabel('2026-12-28', '2027-01-04'),
+    '2026 年 12 月 28 日 – 2027 年 1 月 4 日',
+  );
 });
 
 test('parseFamilyPayload keeps published bill shares', () => {

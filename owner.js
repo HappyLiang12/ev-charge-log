@@ -3,6 +3,7 @@ import {
   formatHkTime12,
   sessionEndIso,
   billPeriodValue,
+  formatBillPeriodLabel,
   filterByPeriod,
   monthKey,
   monthsWithRecords,
@@ -346,7 +347,7 @@ export function initOwner({ apiUrl }) {
     head.className = 'owner-card-head';
     const title = document.createElement('span');
     title.className = 'owner-card-title';
-    title.textContent = `${bill.periodStart} – ${bill.periodEnd}`;
+    title.textContent = formatBillPeriodLabel(bill.periodStart, bill.periodEnd);
     const total = document.createElement('span');
     total.className = 'owner-card-total';
     total.textContent = `$${bill.total.toFixed(2)}`;
@@ -862,24 +863,23 @@ export function initOwner({ apiUrl }) {
     const bills = normalizeBillRows(state.bills);
     const billOptions = bills.map((bill) => ({
       value: billPeriodValue(bill),
-      label: `帳單 ${bill.periodStart} – ${bill.periodEnd}`,
+      label: `帳單：${formatBillPeriodLabel(bill.periodStart, bill.periodEnd)}`,
     }));
     const monthOptions = [...new Set([...months, currentMonth])].sort().reverse();
-    const optionValues = ['all', ...billOptions.map((option) => option.value), ...monthOptions];
+    const optionValues = [...billOptions.map((option) => option.value), ...monthOptions];
     const selected = state.monthTouched && optionValues.includes(state.selectedMonth)
       ? state.selectedMonth
-      : months[0] || currentMonth;
+      : (billOptions[0] && billOptions[0].value) || months[0] || currentMonth;
     const labels = new Map(billOptions.map((option) => [option.value, option.label]));
     els.month.replaceChildren();
     for (const value of optionValues) {
       const option = document.createElement('option');
       option.value = value;
-      option.textContent = value === 'all'
-        ? '全部月份'
-        : labels.get(value) || `${value.slice(0, 4)} 年 ${Number(value.slice(5))} 月`;
+      option.textContent = labels.get(value)
+        || `${value.slice(0, 4)} 年 ${Number(value.slice(5))} 月`;
       els.month.append(option);
     }
-    els.month.value = optionValues.includes(selected) ? selected : 'all';
+    els.month.value = optionValues.includes(selected) ? selected : (optionValues[0] || '');
     els.month.disabled = state.loading || state.busy;
     state.selectedMonth = els.month.value;
     const filtered = filterByPeriod(records, els.month.value, bills);

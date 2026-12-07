@@ -13,6 +13,7 @@ import {
   defaultMonth,
   recentRecords,
   billPeriodValue,
+  formatBillPeriodLabel,
   filterByPeriod,
   selectRate,
   computeCost,
@@ -38,10 +39,9 @@ import { byId, showToast, setStatus, setBusy, friendlyError, appendPendingRows }
 import { startChargerLive } from './live.js';
 
 function periodLabel(value, bills) {
-  if (value === 'all') return '全部月份';
   if (String(value).startsWith('bill:')) {
     const bill = (bills || []).find((item) => billPeriodValue(item) === value);
-    return bill ? `帳單 ${bill.periodStart} – ${bill.periodEnd}` : '帳單期';
+    return bill ? `帳單：${formatBillPeriodLabel(bill.periodStart, bill.periodEnd)}` : '帳單期';
   }
   const [year, month] = value.split('-');
   return `${year} 年 ${Number(month)} 月`;
@@ -342,7 +342,7 @@ export function initFamily({ apiUrl, carId }) {
     head.className = 'owner-card-head';
     const title = document.createElement('span');
     title.className = 'owner-card-title';
-    title.textContent = `${bill.periodStart} – ${bill.periodEnd}`;
+    title.textContent = formatBillPeriodLabel(bill.periodStart, bill.periodEnd);
     const amount = document.createElement('span');
     amount.className = 'owner-card-total';
     amount.textContent = bill.myKWh > 0 ? `應付 $${bill.myAmount.toFixed(2)}` : '此期未有紀錄';
@@ -378,9 +378,11 @@ export function initFamily({ apiUrl, carId }) {
     renderLiveClaimStatus();
 
     const bills = state.bills;
+    const currentMonth = monthKey(new Date().toISOString());
     const months = monthsWithRecords(records);
+    const monthOptions = [...new Set([...months, currentMonth])].sort().reverse();
     const billOptions = bills.map((bill) => billPeriodValue(bill));
-    const options = ['all', ...billOptions, ...months];
+    const options = [...billOptions, ...monthOptions];
     const fallback = billOptions.length > 0 ? billOptions[0] : defaultMonth(records, new Date());
     const selected = state.monthTouched && options.includes(state.selectedMonth)
       ? state.selectedMonth
@@ -392,7 +394,7 @@ export function initFamily({ apiUrl, carId }) {
       option.textContent = periodLabel(value, bills);
       els.monthSelect.append(option);
     }
-    els.monthSelect.value = options.includes(selected) ? selected : 'all';
+    els.monthSelect.value = options.includes(selected) ? selected : (options[0] || '');
     state.selectedMonth = els.monthSelect.value;
     const selectedValue = els.monthSelect.value;
     const periodRecords = filterByPeriod(records, selectedValue, bills);
@@ -716,14 +718,13 @@ export function initFamily({ apiUrl, carId }) {
 
   function onExport() {
     const records = state.server;
-    const value = els.monthSelect.value || 'all';
+    const value = els.monthSelect.value;
+    if (!value) return;
     const selected = filterByPeriod(records, value, state.bills);
     if (selected.length === 0) return;
-    const suffix = value === 'all'
-      ? '-all'
-      : value.startsWith('bill:')
-        ? `-bill-${value.slice(5).replace(':', '_')}`
-        : `-${value}`;
+    const suffix = value.startsWith('bill:')
+      ? `-bill-${value.slice(5).replace(':', '_')}`
+      : `-${value}`;
     downloadCsv(
       toCsv(selected, {
         carNames: { [carId]: state.car.name || carId },
