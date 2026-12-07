@@ -1,13 +1,14 @@
 function hkTime(iso) {
-  const d = new Date(Date.parse(iso) + 8 * 3600000);
-  const hour = d.getUTCHours();
-  const display = hour % 12 || 12;
-  const suffix = hour < 12 ? 'AM' : 'PM';
-  return `${display}:${String(d.getUTCMinutes()).padStart(2, '0')} ${suffix}`;
+  return new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Hong_Kong',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).format(new Date(iso));
 }
 
 export function formatStart(notification) {
-  return `🚗 ${notification.carName} 開始充電（${hkTime(notification.startAt).replace(/ (AM|PM)$/, '')}）`;
+  return `🚗 ${notification.carName} 開始充電（${hkTime(notification.startAt)}）`;
 }
 
 export function formatEnd(notification) {
