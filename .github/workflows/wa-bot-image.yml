@@ -1,6 +1,11 @@
 name: wa-bot-image
 
 on:
+  push:
+    branches:
+      - feat/bill-reconciliation-broadcast
+    paths:
+      - 'tools/wa-bot/**'
   workflow_dispatch:
 
 permissions:
