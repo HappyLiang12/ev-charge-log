@@ -159,6 +159,8 @@ Phase 2 is a send-only notifier for exactly one WhatsApp group. These rules are 
 - Kill switch: `waBot.enabled=false` plus `systemctl stop ev-wa-bot`.
 - The group JID, Baileys auth state, and HMAC secret stay on the Pi; never commit or print them.
 - Residual risk: Baileys on the main number is a linked device and cannot guarantee account-level metadata isolation; a ban can affect the personal account. Strict isolation needs a secondary number, which is not the selected MVP.
+- Superseded bill rows: when an allocation changes, `publishBill` adds a new pending `bill` row and the older pending row stays. If the sender is down and is re-enabled within the 24-hour window, both rows can deliver until the stale gate marks one `skipped`. Before enabling Phase 2, inspect and resolve leftover pending rows; a disabled sender does not cancel them.
+- Unauthenticated broadcast trigger: `publishBill` has no authentication beyond the capability URL, like the rest of the API. Once the sender is enabled, anyone with the owner URL can publish a bill and trigger a group broadcast. Treat this as a Phase 2 acceptance risk, not a code change; decide whether the exposure is acceptable and keep the owner URL private before delivery starts.
 
 ## Adding a reference photo
 

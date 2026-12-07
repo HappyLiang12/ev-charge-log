@@ -1188,18 +1188,17 @@ export function initOwner({ apiUrl }) {
   }
 
   function onExport() {
-    const value = els.month.value || 'all';
+    const value = els.month.value;
+    if (!value) return;
     const billable = filterByPeriod(state.records, value, normalizeBillRows(state.bills)).filter((record) => (
       record.car && record.car !== 'unassigned' && record.source !== 'legacy'
     ));
     if (billable.length === 0) return;
     const carNames = {};
     for (const car of state.cars) carNames[car.id] = car.name;
-    const suffix = value === 'all'
-      ? ''
-      : value.startsWith('bill:')
-        ? `-bill-${value.slice(5).replace(':', '_')}`
-        : `-${value}`;
+    const suffix = value.startsWith('bill:')
+      ? `-bill-${value.slice(5).replace(':', '_')}`
+      : `-${value}`;
     downloadCsv(toCsv(billable, { carNames, rates: state.rates }), `ev-charge-all${suffix}.csv`);
     showToast(els.toast, 'CSV 已下載。');
   }
