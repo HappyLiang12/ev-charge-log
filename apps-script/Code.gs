@@ -492,7 +492,7 @@ function resolveRecordSnapshot_(record, snapshots) {
 function recordImagePayload_(recordId) {
   var id = String(recordId || '');
   if (!id) throw new Error('Unknown record');
-  var cacheKey = 'recordImg:v2:' + id;
+  var cacheKey = 'recordImg:v3:' + id;
   var cache = null;
   var resolved = null;
   try {
