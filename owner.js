@@ -868,9 +868,7 @@ export function initOwner({ apiUrl }) {
     const optionValues = ['all', ...billOptions.map((option) => option.value), ...monthOptions];
     const selected = state.monthTouched && optionValues.includes(state.selectedMonth)
       ? state.selectedMonth
-      : billOptions.length > 0
-        ? billOptions[0].value
-        : currentMonth;
+      : months[0] || currentMonth;
     const labels = new Map(billOptions.map((option) => [option.value, option.label]));
     els.month.replaceChildren();
     for (const value of optionValues) {
