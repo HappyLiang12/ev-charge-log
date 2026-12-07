@@ -24,7 +24,7 @@ jobs:
       - id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ghcr.io/happylian12/ev-charge-log-wa-bot
+          images: ghcr.io/happylian12/ev-charge-log/wa-bot
           tags: |
             type=sha,format=long
             type=raw,value=latest
