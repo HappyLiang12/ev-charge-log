@@ -30,9 +30,10 @@ export function createPoller({
       let delivered = false;
       try {
         const formatters = { start: formatStart, end: formatEnd, bill: formatBill };
-        const format = formatters[notification.type];
-        if (!format) throw new Error(`Unknown notification type: ${notification.type}`);
-        const text = format(notification);
+        if (!Object.hasOwn(formatters, notification.type)) {
+          throw new Error(`Unknown notification type: ${notification.type}`);
+        }
+        const text = formatters[notification.type](notification);
         await sendToConfiguredGroup(sock, groupJid, text);
         delivered = true;
         await client.ack({ id: notification.id, status: 'sent', error: '' });
