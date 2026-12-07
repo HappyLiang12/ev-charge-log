@@ -134,3 +134,29 @@ test('poller never sends an unknown notification type as raw text', async () => 
   assert.equal(acks[0].status, 'failed');
   assert.match(acks[0].error, /Unknown notification type: mystery/);
 });
+
+test('poller rejects prototype-key notification types instead of formatting them', async () => {
+  for (const type of ['toString', 'constructor']) {
+    const event = { id: `n-${type}`, type, status: 'pending' };
+    const sent = [];
+    const acks = [];
+    const client = {
+      fetchPending: async () => ({ enabled: true, notifications: [event] }),
+      ack: async (row) => { acks.push(row); },
+    };
+    const sock = { sendMessage: async (jid, payload) => { sent.push({ jid, text: payload.text }); } };
+    const poller = createPoller({
+      client, sock, groupJid: '120363000000000000@g.us',
+      now: () => 0,
+      formatStart: () => 'start',
+      formatEnd: () => 'end',
+      formatBill: () => 'bill',
+    });
+    await poller.pollOnce();
+    assert.deepEqual(sent, [], `type ${type} must not be sent`);
+    assert.equal(acks.length, 1, `type ${type} must be acked once`);
+    assert.equal(acks[0].id, `n-${type}`);
+    assert.equal(acks[0].status, 'failed');
+    assert.match(acks[0].error, new RegExp(`Unknown notification type: ${type}`));
+  }
+});
