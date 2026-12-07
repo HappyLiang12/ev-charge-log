@@ -322,7 +322,7 @@ test('enqueueEndNotification_ writes an end row only when a start exists', () =>
         ['2026-12', 94.5, 137.5, 47.4, 0, '16:00', '23:00'],
       ],
       Notifications: [
-        ['id', 'eventKey', 'type', 'recordId', 'car', 'carName', 'startAt', 'kWh', 'cost', 'status', 'attempts'],
+        ['id', 'eventKey', 'type', 'recordId', 'car', 'carName', 'startAt', 'endAt', 'kWh', 'cost', 'status', 'attempts'],
         ['n-1', 'rec-1:start', 'start', 'rec-1', 'vigo', 'Vigo', '2026-12-01T02:00:00.000Z', '', '', 'sent', 1],
       ],
     },
@@ -334,6 +334,8 @@ test('enqueueEndNotification_ writes an end row only when a start exists', () =>
   });
   assert.equal(created.type, 'end');
   assert.equal(created.eventKey, 'rec-1:end');
+  assert.equal(created.startAt, '2026-12-01T02:00:00.000Z');
+  assert.equal(created.endAt, '2026-12-01T04:00:00.000Z');
   assert.equal(created.kWh, 20);
   assert.equal(created.cost, 28.38);
 });
@@ -363,7 +365,7 @@ test('sync enqueues an end notification for a live claim with a start notificati
         ['2026-12', 94.5, 137.5, 47.4, 0, '16:00', '23:00'],
       ],
       Notifications: [
-        ['id', 'eventKey', 'type', 'recordId', 'car', 'carName', 'startAt', 'kWh', 'cost', 'status', 'attempts'],
+        ['id', 'eventKey', 'type', 'recordId', 'car', 'carName', 'startAt', 'endAt', 'kWh', 'cost', 'status', 'attempts'],
         ['n-1', 'live-9:start', 'start', 'live-9', 'vigo', 'Vigo', '2026-12-01T02:30:00.000Z', '', '', 'pending', 0],
       ],
       Snapshots: [['id', 'capturedAt', 'driveFileId']],
@@ -384,6 +386,7 @@ test('sync enqueues an end notification for a live claim with a start notificati
   assert.equal(end.type, 'end');
   assert.equal(end.recordId, 'live-9');
   assert.equal(end.startAt, '2026-12-01T02:00:00.000Z');
+  assert.equal(end.endAt, '2026-12-01T04:00:00.000Z');
   assert.equal(end.kWh, 10);
   assert.equal(end.cost, 14.19);
 });
@@ -421,7 +424,7 @@ test('sync still records the live claim when end notification enqueue throws', (
         ['2026-12', 94.5, 137.5, 47.4, 0, '16:00', '23:00'],
       ],
       Notifications: [
-        ['id', 'eventKey', 'type', 'recordId', 'car', 'carName', 'startAt', 'kWh', 'cost', 'status', 'attempts'],
+        ['id', 'eventKey', 'type', 'recordId', 'car', 'carName', 'startAt', 'endAt', 'kWh', 'cost', 'status', 'attempts'],
         ['n-1', 'live-9:start', 'start', 'live-9', 'vigo', 'Vigo', '2026-12-01T02:30:00.000Z', '', '', 'pending', 0],
       ],
       Snapshots: [['id', 'capturedAt', 'driveFileId']],
