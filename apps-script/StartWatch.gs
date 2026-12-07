@@ -226,8 +226,30 @@ function startWatchTick(event) {
   var status = chargerLiveStatus_();
   if (!status.available) return { ok: true, skipped: 'status_unavailable', claimed: false };
   if (!status.charging) {
+    var endedEpisode = props.getProperty('START_WATCH_EPISODE');
     startWatchResetEpisode_();
-    return { ok: true, skipped: 'not_charging', claimed: false };
+    if (!endedEpisode) return { ok: true, skipped: 'not_charging', claimed: false };
+    // The scheduled sync is only every 30 minutes. A completed live episode
+    // should enqueue its end notification promptly, so run one full sync now.
+    var endSync = null;
+    var endSyncError = '';
+    try {
+      endSync = syncAction_({});
+    } catch (error) {
+      endSyncError = String(error.message || error);
+      cleanupWarn_('start watch end sync failed: ' + endSyncError);
+    }
+    return {
+      ok: true,
+      skipped: 'not_charging',
+      claimed: false,
+      endSync: endSync && {
+        matched: endSync.matched,
+        fetched: endSync.fetched,
+        skipped: endSync.skipped,
+      },
+      endSyncError: endSyncError || undefined,
+    };
   }
   var episode = props.getProperty('START_WATCH_EPISODE');
   if (!episode) {

@@ -206,6 +206,52 @@ test('startWatchTick takes the event object skip path when the charger is idle',
   assert.equal(plain(env.call('readLog_')).length, 0);
 });
 
+function forceEndDue(env, now, episode) {
+  env.props.START_WATCH_PLAN = JSON.stringify({
+    highHours: [9], highMinutes: 1, lowMinutes: 15, updatedAt: new Date(now).toISOString(),
+  });
+  env.props.START_WATCH_LAST_CHECK_AT = new Date(now - 60000).toISOString();
+  if (episode) env.props.START_WATCH_EPISODE = new Date(now - 10 * 60000).toISOString();
+}
+
+test('startWatchTick runs one sync when an active charge ends', () => {
+  const now = Date.parse('2026-12-05T01:31:30.000Z');
+  const { env } = tickEnv({ charging: false });
+  forceEndDue(env, now, true);
+  let syncCalls = 0;
+  env.context.syncAction_ = () => {
+    syncCalls += 1;
+    return { matched: 1, fetched: 1, skipped: false };
+  };
+  const result = plain(env.call('startWatchTick', now));
+  assert.equal(syncCalls, 1);
+  assert.equal(result.skipped, 'not_charging');
+  assert.equal(result.endSync.matched, 1);
+  assert.equal(env.props.START_WATCH_EPISODE, undefined);
+  assert.equal(plain(env.call('readLog_')).length, 0);
+});
+
+test('startWatchTick does not sync on idle without an active episode', () => {
+  const now = Date.parse('2026-12-05T01:31:30.000Z');
+  const { env } = tickEnv({ charging: false });
+  forceEndDue(env, now, false);
+  let syncCalls = 0;
+  env.context.syncAction_ = () => { syncCalls += 1; return { matched: 1 }; };
+  plain(env.call('startWatchTick', now));
+  assert.equal(syncCalls, 0);
+});
+
+test('startWatchTick keeps the trigger healthy when the end sync fails', () => {
+  const now = Date.parse('2026-12-05T01:31:30.000Z');
+  const { env } = tickEnv({ charging: false });
+  forceEndDue(env, now, true);
+  env.context.syncAction_ = () => { throw new Error('network'); };
+  const result = plain(env.call('startWatchTick', now));
+  assert.equal(result.skipped, 'not_charging');
+  assert.match(result.endSyncError, /network/);
+  assert.equal(env.props.START_WATCH_EPISODE, undefined);
+});
+
 test('startWatchTick retries the start row after a notification append failure', () => {
   const { env } = tickEnv();
   const appendNotification = env.context.appendNotification_;

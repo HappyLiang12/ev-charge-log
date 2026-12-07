@@ -63,6 +63,7 @@ Useful invariants:
 
 - `START_WATCH_PLAN` is a Script Property holding JSON with `highHours`, `highMinutes`, and `lowMinutes`. Confirm those keys exist and the hours are plausible for Asia/Hong_Kong. Never print the whole property bag or any secret.
 - `START_WATCH_LAST_CHECK_AT`, `START_WATCH_EPISODE`, and `START_WATCH_ATTEMPTED` are episode state. A manual `startWatchTick` run consumes the one attempt for the current episode; do not use a manual run to retry a failed identification in the same episode.
+- When an active episode transitions to idle, `startWatchTick` runs one full sync immediately to enqueue the end notification; the 30-minute `scheduledSync` remains the fallback. A failed end sync is logged and must not make the trigger throw.
 - `outbox` returns only `status=pending` rows and the `waBot.enabled` flag. `ackNotification` accepts `sent` or `failed`; a failed ack keeps the row `pending` until `attempts` reaches 3, then marks it `failed`.
 - Both actions are HMAC-SHA256 signed with `RELAY_HMAC_SECRET` and reject a missing/invalid signature or a timestamp outside ±10 minutes. They are Pi-only, not family APIs.
 - Notification invariants: `eventKey` is unique; a `start` row exists only after a `source=live` claim; an `end` row exists only when the same record already has a `start` row; a failed identification writes neither a claim nor a row; a session claimed or assigned after completion writes no `end` row.
