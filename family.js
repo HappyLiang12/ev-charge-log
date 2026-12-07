@@ -374,7 +374,7 @@ export function initFamily({ apiUrl, carId }) {
     els.errorText.textContent = state.loadError || '';
     els.updatedAt.textContent = state.updatedAt ? `資料更新於 ${formatHkTime12(state.updatedAt)}` : '';
     setBusy(els.syncNow, state.syncing || !apiUrl, '更新中…', '更新');
-    const records = state.server;
+    const records = mergeRecords(state.server, state.pending);
     renderLiveClaimStatus();
 
     const bills = state.bills;

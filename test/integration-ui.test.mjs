@@ -129,6 +129,27 @@ test('family UI: a live claim shows the auto-claim state', { timeout: 20000 }, a
   }
 });
 
+test('family UI: recent records are newest first when the API returns ascending', { timeout: 20000 }, async () => {
+  const sheets = defaultSheets({
+    records: [
+      assignedRecord('older-record', '2026-10-02T13:16:00.000Z'),
+      assignedRecord('newer-record', '2026-12-07T01:16:18.000Z'),
+    ],
+  });
+  const harness = await createHarness({ sheets });
+  const ui = await loadUi({ apiUrl: harness.apiUrl, query: '?car=model3' });
+  try {
+    await waitFor(() => ui.document.getElementById('familyStatus').textContent === '已連接', 12000);
+    const rows = [...ui.document.querySelectorAll('#recentList li')];
+    assert.ok(rows.length >= 2);
+    assert.match(rows[0].textContent, /2026-12-07/);
+    assert.doesNotMatch(rows[0].textContent, /2026-10-02/);
+  } finally {
+    ui.close();
+    await harness.close();
+  }
+});
+
 test('owner UI: pending count chip and data freshness are visible', { timeout: 20000 }, async () => {
   const now = Date.now();
   const sheets = defaultSheets({
