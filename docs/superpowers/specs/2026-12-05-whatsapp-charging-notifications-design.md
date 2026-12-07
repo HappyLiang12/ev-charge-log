@@ -26,9 +26,9 @@ The family keeps using the existing app for history, claims, and corrections. Wh
 
 | Area | Current state | Constraint |
 | --- | --- | --- |
-| Charger status | Apps Script calls Tesla `charger_live_status`; cache TTL is 240 seconds | Polling cannot detect a start faster than about 4–5 minutes |
-| Identification | DeepSeek VLM directly against `CarPhotos`; no plate OCR for startWatch | A VLM match without references stays a suggestion; this design uses evidence-backed matches only. `vision.engine=off` disables startWatch identification. |
-| Snapshots | Pi uploads a crop every 5 minutes | StartWatch uses the latest available crop |
+| Charger status | Apps Script calls Tesla `charger_live_status`; cache TTL is 600 seconds | Polling cannot detect a start faster than about 10–11 minutes |
+| Identification | DeepSeek VLM directly against `CarPhotos`; no plate OCR for heartbeat | A VLM match without references stays a suggestion; this design uses evidence-backed matches only. `vision.engine=off` disables heartbeat identification. |
+| Snapshots | Pi uploads a crop every 5 minutes | Heartbeat uses the latest available crop |
 | Manual start | Family button, `append` API, QR `?car=<id>&start=1` | Removed by this design; historical `source=manual` rows remain readable |
 | WhatsApp | No integration today | Group support requires a long-running Baileys session |
 | Pi | Pi 3B runs the existing Python relay | Pi also hosts the WhatsApp sender; it does not trigger identification |
@@ -39,7 +39,7 @@ The family keeps using the existing app for history, claims, and corrections. Wh
 flowchart LR
   WC[Tesla Wall Connector] --> AS[Apps Script]
   CAM[Pi relay / CCTV crop] --> AS
-  AS -->|startWatchTick| ID[DeepSeek VLM]
+  AS -->|heartbeatTick| ID[DeepSeek VLM]
   ID -->|matched| CLAIM[live claim + Notifications start]
   AS -->|sync completed| END[Notifications end]
   CLAIM --> OUT[(Notifications tab)]
@@ -50,7 +50,7 @@ flowchart LR
 
 | Component | Responsibility |
 | --- | --- |
-| Apps Script `startWatchTick` | Time-driven start detection, identification, auto-claim, notification enqueue |
+| Apps Script `heartbeatTick` | Time-driven start detection, identification, auto-claim, notification enqueue |
 | Apps Script `scheduledSync` | Existing Tesla sync; enqueues end notification when a started record completes |
 | `Notifications` Sheet tab | Durable outbox and audit trail |
 | Pi `ev-wa-bot` | Baileys session, outbox polling, WhatsApp group delivery, retries |
@@ -58,27 +58,27 @@ flowchart LR
 
 ## 5. Start Detection and Adaptive Polling
 
-`installStartWatch()` installs one time-driven trigger:
+`installHeartbeat()` installs one time-driven trigger:
 
 ```text
-startWatchTick() every 1 minute
+heartbeatTick() every 1 minute
 ```
 
 Every tick:
 
-1. Read the current HKT hour and `START_WATCH_PLAN`.
+1. Read the current HKT hour and `HEARTBEAT_PLAN`.
 2. If the hour is high-frequency and the last status check was under 1 minute ago, return.
-3. If the hour is low-frequency and the last status check was under 15 minutes ago, return.
+3. If the hour is low-frequency and the last status check was under 30 minutes ago, return.
 4. Call `chargerLiveStatus_()`.
 5. If not charging, reset the episode state and return.
 6. If charging and this is a new charging episode, perform one identification attempt.
 7. If identification fails, mark the episode attempted and send nothing.
 
-The trigger is a poller, not an event listener. The 240-second status cache means high-frequency polling still makes at most one Tesla request about every 4 minutes.
+The trigger is a poller, not an event listener. The 600-second status cache means high-frequency polling still makes at most one Tesla request about every 10 minutes.
 
 ### Plan calculation
 
-`startWatchPlan_()` uses `Log` rows from the last 90 days:
+`heartbeatPlan_()` uses `Log` rows from the last 90 days:
 
 - Include all non-legacy start records, including archived rows and unassigned rows.
 - Convert `startAt` to Asia/Hong_Kong.
@@ -87,8 +87,8 @@ The trigger is a poller, not an event listener. The 240-second status cache mean
 - `threshold = max(3, mean * 1.5)`
 - High hours are hours meeting the threshold, sorted by count, capped at six.
 - If fewer than 20 starts exist, use the default high hours `09,21,22,23`.
-- Store the result as JSON in Script Property `START_WATCH_PLAN`.
-- Recalculate when the stored plan is missing or older than 24 hours (checked at the start of every tick, not on a separate daily job) and in `installStartWatch()`. Sync does not refresh the plan.
+- Store the result as JSON in Script Property `HEARTBEAT_PLAN`.
+- Recalculate when the stored plan is missing or older than 24 hours (checked at the start of every tick, not on a separate daily job) and in `installHeartbeat()`. Sync does not refresh the plan.
 
 Example plan:
 
@@ -99,7 +99,7 @@ Example plan:
   "sampleStarts": 68,
   "highHours": [9, 21, 22, 23],
   "highMinutes": 1,
-  "lowMinutes": 15
+  "lowMinutes": 30
 }
 ```
 
@@ -107,9 +107,9 @@ The current 68 assigned records put 41 starts (60.3%) in hours 09, 21, 22, and 2
 
 ### Episode and dedupe state
 
-- `START_WATCH_EPISODE`: properties key for the current charging episode.
-- `START_WATCH_LAST_CHECK_AT`: last status call time.
-- `START_WATCH_ATTEMPTED`: whether identification was already attempted for the episode.
+- `HEARTBEAT_EPISODE`: properties key for the current charging episode.
+- `HEARTBEAT_LAST_CHECK_AT`: last status call time.
+- `HEARTBEAT_ATTEMPTED`: whether identification was already attempted for the episode.
 - Reset episode state when status is available and not charging.
 - If status is unavailable, do not reset the episode.
 - The tick uses the script lock only around state reads/writes and claim creation; provider calls stay outside the lock.
@@ -120,7 +120,7 @@ On the first eligible charging tick:
 
 1. Read the latest snapshot.
 2. If `vision.engine=off`, mark the episode attempted and send nothing.
-3. Call DeepSeek VLM with all active cars and `CarPhotos`. Do not run plate OCR for startWatch; the camera crop does not reliably contain a plate.
+3. Call DeepSeek VLM with all active cars and `CarPhotos`. Do not run plate OCR for heartbeat; the camera crop does not reliably contain a plate.
 4. Accept only a VLM match that used reference photos, meets `vision.minConfidence`, and passes the feedback precision gate.
 5. If accepted:
    - Create one `source=live` claim for the matched car, with `evidenceUrl` and the current HKT start time.
@@ -131,7 +131,7 @@ On the first eligible charging tick:
    - Do not write a notification.
    - Mark the episode attempted.
 
-The existing `liveClaim` action remains as a UI-triggered fallback. Opening a family page while charging can still claim the requested car if the background tick missed or failed. It does not write a start notification; start notifications are owned by `startWatchTick` so a fallback claim cannot create a second or late start message.
+The existing `liveClaim` action remains as a UI-triggered fallback. Opening a family page while charging can still claim the requested car if the background tick missed or failed. It does not write a start notification; start notifications are owned by `heartbeatTick` so a fallback claim cannot create a second or late start message.
 
 ## 7. Notification Outbox
 
@@ -245,18 +245,19 @@ Formatting rules:
 Assumptions:
 
 - Tesla Fleet API data request: US$0.002 per request.
-- Status cache: 240 seconds.
+- Status cache: 600 seconds.
+- Cost table assumes six high-frequency hours and 18 low-frequency hours per day.
 - VLM call cost is negligible for this flow (about US$0.0004 per call).
 
 | Plan | Tesla calls/day | Approx. cost/30 days | Max start delay |
 | --- | ---: | ---: | --- |
-| All 1-minute | 360 | US$21.60 | 4–5 min |
-| All 5-minute | 288 | US$17.28 | 5 min |
-| 1-min peak + 10-min off-peak | 180 | US$10.80 | 4–5 min peak / 10 min off-peak |
-| 1-min peak + 15-min off-peak | 140 | US$8.40 | 4–5 min peak / 15 min off-peak |
-| 1-min peak + 30-min off-peak | 100 | US$6.00 | 4–5 min peak / 30 min off-peak |
+| All 1-minute | 144 | US$8.64 | 10–11 min |
+| All 5-minute | 144 | US$8.64 | 10–15 min |
+| 1-min peak + 10-min off-peak | 144 | US$8.64 | 10–11 min peak / 10 min off-peak |
+| 1-min peak + 15-min off-peak | 108 | US$6.48 | 10–11 min peak / 15 min off-peak |
+| 1-min peak + 30-min off-peak | 72 | US$4.32 | 10–11 min peak / 30 min off-peak |
 
-Selected MVP: **1-minute peak + 15-minute off-peak**, about US$8.40/month at the current assumption.
+Selected MVP: **1-minute peak + 30-minute off-peak**, about US$4.32/month for charger status plus US$2.88/month for the 30-minute scheduled sync, or about US$7.20/month background cost at the current assumption.
 
 The 1-minute trigger runs 1,440 times/day, but most ticks exit after reading the plan. Apps Script execution time remains small compared with the 90-minute/day trigger runtime quota.
 
@@ -278,7 +279,7 @@ The 1-minute trigger runs 1,440 times/day, but most ticks exit after reading the
 
 - Baileys with the main WhatsApp number carries a ban risk that can affect the owner's personal account; this is accepted for the MVP.
 - Auth state, credentials, and group JID stay on the Pi; no secrets in the Sheet, repo, or frontend.
-- `startWatchTick` is internal Apps Script, so it has no public endpoint and no HMAC surface.
+- `heartbeatTick` is internal Apps Script, so it has no public endpoint and no HMAC surface.
 - The Pi outbox reads/acks use HMAC with the existing `RELAY_HMAC_SECRET`; family clients cannot read notification rows.
 - The existing unauthenticated Apps Script API remains an accepted capability-URL trade-off.
 - Group messages contain only car name, time, kWh, and cost.
@@ -311,7 +312,7 @@ The 1-minute trigger runs 1,440 times/day, but most ticks exit after reading the
 ### Live verification
 
 1. Deploy Apps Script version.
-2. Install `startWatchTick` trigger and confirm `START_WATCH_PLAN`.
+2. Install `heartbeatTick` trigger and confirm `HEARTBEAT_PLAN`.
 3. Pair the Pi bot with the main WhatsApp number and join the temporary test group.
 4. Send a dry-run notification and verify only the test group receives it.
 5. Verify sending to a second group JID is rejected by the wrapper.
@@ -325,7 +326,7 @@ The 1-minute trigger runs 1,440 times/day, but most ticks exit after reading the
 
 ### Phase 1 — Non-WhatsApp changes
 
-1. Implement the backend `startWatchTick`, adaptive plan, auto-claim, `Notifications` outbox, and manual-start removal with tests.
+1. Implement the backend `heartbeatTick`, adaptive plan, auto-claim, `Notifications` outbox, and manual-start removal with tests.
 2. Deploy Apps Script and install the start trigger.
 3. Deploy the frontend without the start button or `start=1` behavior.
 4. Verify for a stable observation window: auto-claim accuracy, duplicate prevention, missed starts, outbox rows, Tesla status cost, and trigger runtime.
