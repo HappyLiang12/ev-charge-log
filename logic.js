@@ -328,7 +328,7 @@ export function defaultMonth(records, now = new Date()) {
   const months = monthsWithRecords(records);
   const current = monthKey(now.toISOString());
   if (months.includes(current)) return current;
-  return months[0] || 'all';
+  return months[0] || current;
 }
 
 export function filterByMonth(records, month) {
@@ -347,6 +347,21 @@ export function recentRecords(records, days, now = Date.now()) {
 
 export function billPeriodValue(bill) {
   return `bill:${bill.periodStart}:${bill.periodEnd}`;
+}
+
+export function formatBillPeriodLabel(start, end) {
+  const startParts = String(start || '').split('-').map(Number);
+  const endParts = String(end || '').split('-').map(Number);
+  if (![...startParts, ...endParts].every(Number.isFinite)) {
+    return `${start || ''} – ${end || ''}`;
+  }
+  const [startYear, startMonth, startDay] = startParts;
+  const [endYear, endMonth, endDay] = endParts;
+  const startLabel = `${startYear} 年 ${startMonth} 月 ${startDay} 日`;
+  const endLabel = `${endYear} 年 ${endMonth} 月 ${endDay} 日`;
+  return startYear === endYear
+    ? `${startLabel} – ${endMonth} 月 ${endDay} 日`
+    : `${startLabel} – ${endLabel}`;
 }
 
 export function filterByPeriod(records, value, bills = []) {

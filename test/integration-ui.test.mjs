@@ -956,7 +956,7 @@ test('owner UI: saved bill shows per-car amounts by kWh share and manual entry s
   try {
     await waitFor(() => ui.document.getElementById('ownerStatus').textContent === '已連接');
     const card = await waitFor(() => ui.document.querySelector('#ownerBills .bill-card'));
-    assert.match(card.textContent, /2026-10-03 – 2026-11-04/);
+    assert.match(card.textContent, /2026 年 10 月 3 日 – 11 月 4 日/);
     assert.match(card.textContent, /\$960\.00/);
     assert.match(card.textContent, /\$320\.00/);
     assert.match(card.textContent, /800\.0 度 vs 帳單 886 度/);
@@ -1042,7 +1042,7 @@ test('owner UI: saving a bill learns per-car peak factors', { timeout: 25000 }, 
   }
 });
 
-test('owner UI: latest month is the default summary and publishing is blocked by unassigned sessions', { timeout: 30000 }, async () => {
+test('owner UI: newest bill is the default summary and publishing is blocked by unassigned sessions', { timeout: 30000 }, async () => {
   const records = [
     {
       id: 'ix3-oct', car: 'ix3', startAt: '2026-10-10T10:00:00.000Z', kWh: 600,
@@ -1080,9 +1080,9 @@ test('owner UI: latest month is the default summary and publishing is blocked by
   try {
     await waitFor(() => ui.document.getElementById('ownerStatus').textContent === '已連接');
     const month = ui.document.getElementById('ownerMonth');
-    assert.equal(month.value, '2026-10');
-    assert.match(month.selectedOptions[0].textContent, /2026 年 10 月/);
-    assert.ok([...month.options].some((option) => option.value === 'bill:2026-10-03:2026-11-04'));
+    assert.equal(month.value, 'bill:2026-10-03:2026-11-04');
+    assert.match(month.selectedOptions[0].textContent, /帳單：2026 年 10 月 3 日 – 11 月 4 日/);
+    assert.ok(![...month.options].some((option) => option.value === 'all'));
     await waitFor(() => ui.document.querySelectorAll('#ownerBills .bill-card').length === 1);
     const publishButton = ui.document.querySelector('#ownerBills .bill-publish button');
     assert.equal(publishButton.textContent, '發布分攤');
@@ -1154,10 +1154,13 @@ test('family UI: published bill period drives the summary and shows the payable 
     await waitFor(() => !ui.document.getElementById('familyBillsPanel').hidden);
     const month = ui.document.getElementById('monthSelect');
     assert.equal(month.value, 'bill:2026-10-03:2026-11-04');
+    assert.match(month.selectedOptions[0].textContent, /帳單：2026 年 10 月 3 日 – 11 月 4 日/);
+    assert.ok(![...month.options].some((option) => option.value === 'all'));
     assert.equal(ui.document.getElementById('familyKwh').textContent, '200.0');
     assert.equal(ui.document.getElementById('familyCount').textContent, '1');
     assert.equal(ui.document.getElementById('familyCost').textContent, '$367.40');
     const text = ui.document.getElementById('familyBills').textContent;
+    assert.match(text, /2026 年 10 月 3 日 – 11 月 4 日/);
     assert.match(text, /應付 \$320\.00/);
     assert.match(text, /你 200\.0 度 · 佔 25\.0%/);
     assert.match(text, /帳單 \$1280\.00/);
