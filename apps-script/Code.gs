@@ -453,12 +453,24 @@ function driveThumbnailBase64_(fileId) {
   return base64;
 }
 
+function driveFileIdFromUrl_(url) {
+  var text = String(url || '');
+  var match = text.match(/\/d\/([A-Za-z0-9_-]{10,})/) || text.match(/[?&]id=([A-Za-z0-9_-]{10,})/);
+  return match ? match[1] : '';
+}
+
 function resolveRecordSnapshot_(record, snapshots) {
   var rows = snapshots || [];
   var evidenceId = String(record.suggestionSnapshotId || '');
   if (evidenceId) {
     for (var i = 0; i < rows.length; i += 1) {
       if (rows[i].id === evidenceId) return rows[i];
+    }
+  }
+  var evidenceFileId = driveFileIdFromUrl_(record.evidenceUrl);
+  if (evidenceFileId) {
+    for (var e = 0; e < rows.length; e += 1) {
+      if (rows[e].driveFileId === evidenceFileId) return rows[e];
     }
   }
   var target = Date.parse(effectiveStartIso_(record));
@@ -480,7 +492,7 @@ function resolveRecordSnapshot_(record, snapshots) {
 function recordImagePayload_(recordId) {
   var id = String(recordId || '');
   if (!id) throw new Error('Unknown record');
-  var cacheKey = 'recordImg:v1:' + id;
+  var cacheKey = 'recordImg:v2:' + id;
   var cache = null;
   var resolved = null;
   try {

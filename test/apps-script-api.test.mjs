@@ -2780,6 +2780,38 @@ test('record image prefers the stored suggestion snapshot', () => {
   assert.equal(result.image, Buffer.from(imageBytes).toString('base64'));
 });
 
+test('record image prefers the live evidence file over a nearer snapshot', () => {
+  const evidenceUrl = 'https://drive.google.com/file/d/file-evidence/view?usp=drivesdk';
+  const env = setup({
+    sheets: {
+      Log: [
+        IDENTIFY_HEADER,
+        [
+          ...row({ 0: 'rec-evidence', 4: 'ix3', 11: 'din:evidence', 12: 'tesla+live' }),
+          evidenceUrl, '', null, '', '', '', '', '',
+        ],
+      ],
+      Snapshots: [
+        SNAPSHOT_HEADER,
+        snapshotRow('snap-near', '2026-11-14T05:03:00.000Z', 'file-near'),
+        snapshotRow('snap-evidence', '2026-11-14T05:08:00.000Z', 'file-evidence'),
+      ],
+      Cars: [CARS_HEADER, ['ix3', 'iX3', 'TRUE', 'x']],
+    },
+    fetch: (url) => {
+      if (url.indexOf('/drive/v3/files/file-evidence?') !== -1) {
+        return response(200, JSON.stringify({ thumbnailLink: 'https://lh3.googleusercontent.com/d/file-evidence=s220' }));
+      }
+      if (url === 'https://lh3.googleusercontent.com/d/file-evidence=s480') return imageResponse();
+      throw new Error(`Unexpected URL: ${url}`);
+    },
+  });
+  env.driveFiles.push(snapshotDriveFile('file-near'), snapshotDriveFile('file-evidence'));
+  const result = receive(env, { recordImage: 'rec-evidence' });
+  assert.equal(result.ok, true);
+  assert.equal(result.snapshot.id, 'snap-evidence');
+});
+
 test('record image falls back to the nearest snapshot inside the window', () => {
   const env = setup({
     sheets: {
