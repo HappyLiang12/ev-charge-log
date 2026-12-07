@@ -140,6 +140,10 @@ export function createAppsScriptEnv({ sheets = {}, props = {}, fetch: fetchHandl
       computeHmacSha256Signature: (value, secret) => [
         ...crypto.createHmac('sha256', String(secret)).update(String(value)).digest(),
       ],
+      DigestAlgorithm: { SHA_256: 'SHA_256' },
+      computeDigest: (algorithm, value) => [
+        ...crypto.createHash('sha256').update(String(value)).digest(),
+      ],
     },
     LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
     CacheService: (() => {
