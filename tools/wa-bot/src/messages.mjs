@@ -14,5 +14,6 @@ export function formatStart(notification) {
 export function formatEnd(notification) {
   const kwh = Number(notification.kWh).toFixed(1);
   const cost = Number(notification.cost || 0).toFixed(2);
-  return `✅ ${notification.carName} 完成：${kwh} kWh，HK$${cost}`;
+  const time = notification.endAt ? `（${hkTime(notification.endAt)}）` : '';
+  return `✅ ${notification.carName} 完成${time}：${kwh} kWh，HK$${cost}`;
 }

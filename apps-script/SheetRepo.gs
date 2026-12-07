@@ -25,7 +25,7 @@ var RATES_COLUMNS = [
   LOCAL_STAMP_COLUMN,
 ];
 var NOTIFICATIONS_COLUMNS = [
-  'id', 'eventKey', 'type', 'recordId', 'car', 'carName', 'startAt',
+  'id', 'eventKey', 'type', 'recordId', 'car', 'carName', 'startAt', 'endAt',
   'kWh', 'cost', 'status', 'attempts', 'lastError', 'createdAt', 'sentAt',
   LOCAL_STAMP_COLUMN,
 ];
@@ -861,6 +861,7 @@ function normalizeNotificationRow_(row) {
     car: String(row.car || '').trim(),
     carName: String(row.carName || '').trim(),
     startAt: isoValue_(row.startAt) || '',
+    endAt: isoValue_(row.endAt) || '',
     kWh: numberOrNull_(row.kWh),
     cost: numberOrNull_(row.cost),
     status: String(row.status || 'pending').trim(),
@@ -905,6 +906,7 @@ function appendNotification_(event) {
     car: event.car,
     carName: event.carName || event.car,
     startAt: event.startAt,
+    endAt: event.endAt || '',
     kWh: event.kWh,
     cost: event.cost,
     status: event.status || 'pending',

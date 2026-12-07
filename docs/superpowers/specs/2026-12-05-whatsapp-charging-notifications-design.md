@@ -9,7 +9,7 @@
 Remove the manual "開始充電" action as the primary attribution path. When the Wall Connector starts charging, the Apps Script backend automatically identifies the car from the latest CCTV crop, creates a live claim, and sends a WhatsApp group notification:
 
 - Start: `🚗 Vigo 開始充電（22:31）`
-- End: `✅ Vigo 完成：25.3 kWh，HK$35.88`
+- End: `✅ Vigo 完成（15:59）：25.3 kWh，HK$35.88`
 
 The family keeps using the existing app for history, claims, and corrections. WhatsApp is a notification surface, not a second record store.
 
@@ -230,12 +230,12 @@ Start:
 End:
 
 ```text
-✅ Vigo 完成：25.3 kWh，HK$35.88
+✅ Vigo 完成（15:59）：25.3 kWh，HK$35.88
 ```
 
 Formatting rules:
 
-- HKT 24-hour time.
+- HKT 24-hour time; start uses the session start, end uses the Tesla session end.
 - kWh to one decimal place.
 - Cost with two decimals and `HK$`.
 - No plate, Drive link, confidence, or engine internals in group messages.

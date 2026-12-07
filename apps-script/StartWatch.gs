@@ -201,6 +201,7 @@ function enqueueEndNotification_(record) {
     car: record.car,
     carName: (car && car.name) || record.car,
     startAt: record.teslaStartAt || record.startAt,
+    endAt: record.teslaEndAt || record.endAt || '',
     kWh: record.kWh,
     cost: notificationCost_(record, readRates_()),
     status: 'pending',
