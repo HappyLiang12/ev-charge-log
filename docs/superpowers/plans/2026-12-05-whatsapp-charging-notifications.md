@@ -14,7 +14,7 @@
 
 - Phase 1 must not add Baileys, WhatsApp auth, group JID, or a WhatsApp sender.
 - Phase 2 starts only after the user explicitly accepts Phase 1 verification.
-- `startWatchTick` is internal Apps Script; it has no public endpoint and no HMAC.
+- `heartbeatTick` is internal Apps Script; it has no public endpoint and no HMAC.
 - Manual start is completely removed: no family button, no `append` API, no `start=1` QR.
 - Historical `source=manual` rows remain read-only and must not break billing/history.
 - A start notification is written only after a live claim is created.
@@ -36,7 +36,7 @@
 | File | Responsibility |
 | --- | --- |
 | `apps-script/SheetRepo.gs` | Add `Notifications` schema and CRUD; add `waBot.enabled` config default |
-| `apps-script/StartWatch.gs` | Adaptive plan, startWatch tick, auto-claim, outbox actions, end notification helper |
+| `apps-script/Heartbeat.gs` | Adaptive plan, heartbeat tick, auto-claim, outbox actions, end notification helper |
 | `apps-script/Code.gs` | Route `outbox`/`ackNotification`; remove `append`; remove manual-start-only constants |
 | `apps-script/Tesla.gs` | Enqueue end notification after a live claim completes |
 | `family.js` | Remove manual start button, local pending queue, and `start=1` behavior; keep live-claim hint |
@@ -45,7 +45,7 @@
 | `logic.js` | Replace `familyStartUrl` with `familyPageUrl`; remove manual pending helpers |
 | `api.js` | Remove `postRecord` |
 | `app.js` | Remove `autoStart` argument |
-| `test/fake-apps-script.mjs` | Load `StartWatch.gs` in the VM |
+| `test/fake-apps-script.mjs` | Load `Heartbeat.gs` in the VM |
 | `test/apps-script-notifications.test.mjs` | Notifications/outbox tests |
 | `test/apps-script-startwatch.test.mjs` | Plan/tick/auto-claim/end tests |
 | `test/apps-script-api.test.mjs` | Manual append removal; outbox signed actions |
@@ -247,8 +247,8 @@ git commit -m "feat: add notifications outbox repository"
 
 **Files:**
 - Modify: `apps-script/Code.gs`
-- Modify: `apps-script/StartWatch.gs` (create in Task 3; this task may create the file with these actions first)
-- Modify: `test/fake-apps-script.mjs` to load `StartWatch.gs`
+- Modify: `apps-script/Heartbeat.gs` (create in Task 3; this task may create the file with these actions first)
+- Modify: `test/fake-apps-script.mjs` to load `Heartbeat.gs`
 - Modify: `test/apps-script-api.test.mjs`
 
 **Interfaces:**
@@ -346,7 +346,7 @@ Expected: FAIL with `Invalid action` or `outboxAction_ is not defined`.
 
 - [ ] **Step 3: Implement signed actions**
 
-In `apps-script/StartWatch.gs` add:
+In `apps-script/Heartbeat.gs` add:
 
 ```js
 function outboxAction_(data) {
@@ -413,10 +413,10 @@ else if (action === 'ackNotification') result = ackNotificationAction_(data);
 else if (action === 'append') result = appendAction_(data);
 ```
 
-Add `'StartWatch.gs'` to the source list in `test/fake-apps-script.mjs`:
+Add `'Heartbeat.gs'` to the source list in `test/fake-apps-script.mjs`:
 
 ```js
-const sources = ['Logic.gs', 'SheetRepo.gs', 'Tesla.gs', 'Rates.gs', 'Vision.gs', 'StartWatch.gs', 'Code.gs'].map((name) => (
+const sources = ['Logic.gs', 'SheetRepo.gs', 'Tesla.gs', 'Rates.gs', 'Vision.gs', 'Heartbeat.gs', 'Code.gs'].map((name) => (
   readFileSync(new URL(`../apps-script/${name}`, import.meta.url), 'utf8')
 ));
 ```
@@ -430,25 +430,25 @@ Expected: 4 PASS.
 - [ ] **Step 5: Commit**
 
 ```bash
-git add apps-script/Code.gs apps-script/StartWatch.gs apps-script/SheetRepo.gs test/fake-apps-script.mjs test/apps-script-api.test.mjs
+git add apps-script/Code.gs apps-script/Heartbeat.gs apps-script/SheetRepo.gs test/fake-apps-script.mjs test/apps-script-api.test.mjs
 git commit -m "feat: add signed notification outbox actions"
 ```
 
 ---
 
-### Task 3: Add adaptive start-watch plan
+### Task 3: Add adaptive heartbeat plan
 
 **Files:**
-- Modify: `apps-script/StartWatch.gs`
-- Modify: `test/apps-script-startwatch.test.mjs` (create)
+- Modify: `apps-script/Heartbeat.gs`
+- Modify: `test/apps-script-heartbeat.test.mjs` (create)
 
 **Interfaces:**
-- Produces: `startWatchPlan_(records, nowMs)`, `startWatchDue_(plan, nowMs, lastCheckAt)`, `refreshStartWatchPlan_(nowMs)`, `installStartWatch()`, `removeStartWatch()`
-- Plan: `{ version: 1, highHours: number[], highMinutes: 1, lowMinutes: 15, sampleStarts: number, updatedAt: string }`
+- Produces: `heartbeatPlan_(records, nowMs)`, `heartbeatDue_(plan, nowMs, lastCheckAt)`, `refreshHeartbeatPlan_(nowMs)`, `installHeartbeat()`, `removeHeartbeat()`
+- Plan: `{ version: 1, highHours: number[], highMinutes: 1, lowMinutes: 30, sampleStarts: number, updatedAt: string }`
 
 - [ ] **Step 1: Write failing plan tests**
 
-Create `test/apps-script-startwatch.test.mjs`:
+Create `test/apps-script-heartbeat.test.mjs`:
 
 ```js
 import test from 'node:test';
@@ -466,34 +466,34 @@ function hkRecord(hour, id) {
   };
 }
 
-test('startWatchPlan_ finds high-probability HKT hours and caps at six', () => {
+test('heartbeatPlan_ finds high-probability HKT hours and caps at six', () => {
   const records = [];
   for (let i = 0; i < 10; i += 1) records.push(hkRecord(21, `h21-${i}`));
   for (let i = 0; i < 8; i += 1) records.push(hkRecord(9, `h9-${i}`));
   for (let i = 0; i < 2; i += 1) records.push(hkRecord(13, `h13-${i}`));
   const env = createAppsScriptEnv({ props: { SHEET_ID: 'fake-sheet' } });
-  const plan = plain(env.call('startWatchPlan_', records, Date.parse('2026-12-05T02:00:00.000Z')));
+  const plan = plain(env.call('heartbeatPlan_', records, Date.parse('2026-12-05T02:00:00.000Z')));
   assert.deepEqual(plan.highHours, [21, 9]);
   assert.equal(plan.highMinutes, 1);
-  assert.equal(plan.lowMinutes, 15);
+  assert.equal(plan.lowMinutes, 30);
 });
 
-test('startWatchPlan_ uses the default plan for a small sample', () => {
+test('heartbeatPlan_ uses the default plan for a small sample', () => {
   const env = createAppsScriptEnv({ props: { SHEET_ID: 'fake-sheet' } });
-  const plan = plain(env.call('startWatchPlan_', [hkRecord(9)], Date.parse('2026-12-05T02:00:00.000Z')));
+  const plan = plain(env.call('heartbeatPlan_', [hkRecord(9)], Date.parse('2026-12-05T02:00:00.000Z')));
   assert.deepEqual(plan.highHours, [9, 21, 22, 23]);
 });
 
-test('startWatchDue_ honors high and low intervals', () => {
+test('heartbeatDue_ honors high and low intervals', () => {
   const env = createAppsScriptEnv({ props: { SHEET_ID: 'fake-sheet' } });
-  const plan = { highHours: [9], highMinutes: 1, lowMinutes: 15 };
+  const plan = { highHours: [9], highMinutes: 1, lowMinutes: 30 };
   const nine = Date.parse('2026-12-05T01:00:30.000Z'); // 09:00 HKT
-  assert.equal(env.call('startWatchDue_', plan, nine, nine - 60000), true);
-  assert.equal(env.call('startWatchDue_', plan, nine, nine - 30000), false);
-  assert.equal(env.call('startWatchDue_', plan, nine, nine - 20000), false);
+  assert.equal(env.call('heartbeatDue_', plan, nine, nine - 60000), true);
+  assert.equal(env.call('heartbeatDue_', plan, nine, nine - 30000), false);
+  assert.equal(env.call('heartbeatDue_', plan, nine, nine - 20000), false);
   const eleven = Date.parse('2026-12-05T03:00:30.000Z'); // 11:00 HKT
-  assert.equal(env.call('startWatchDue_', plan, eleven, eleven - 14 * 60000), false);
-  assert.equal(env.call('startWatchDue_', plan, eleven, eleven - 16 * 60000), true);
+  assert.equal(env.call('heartbeatDue_', plan, eleven, eleven - 29 * 60000), false);
+  assert.equal(env.call('heartbeatDue_', plan, eleven, eleven - 31 * 60000), true);
 });
 ```
 
@@ -501,19 +501,19 @@ test('startWatchDue_ honors high and low intervals', () => {
 
 Run: `node --test test/apps-script-startwatch.test.mjs`
 
-Expected: FAIL with `startWatchPlan_ is not defined`.
+Expected: FAIL with `heartbeatPlan_ is not defined`.
 
 - [ ] **Step 3: Implement plan and trigger functions**
 
-Add to `apps-script/StartWatch.gs`:
+Add to `apps-script/Heartbeat.gs`:
 
 ```js
-var START_WATCH_DEFAULT_HIGH_HOURS_ = [9, 21, 22, 23];
-var START_WATCH_HIGH_MINUTES_ = 1;
-var START_WATCH_LOW_MINUTES_ = 15;
-var START_WATCH_PLAN_VERSION_ = 1;
+var HEARTBEAT_DEFAULT_HIGH_HOURS_ = [9, 21, 22, 23];
+var HEARTBEAT_HIGH_MINUTES_ = 1;
+var HEARTBEAT_LOW_MINUTES_ = 15;
+var HEARTBEAT_PLAN_VERSION_ = 1;
 
-function startWatchPlan_(records, nowMs) {
+function heartbeatPlan_(records, nowMs) {
   var now = new Date(nowMs || Date.now());
   var cutoff = now.getTime() - 90 * 86400000;
   var counts = {};
@@ -527,7 +527,7 @@ function startWatchPlan_(records, nowMs) {
     counts[hour] = (counts[hour] || 0) + 1;
     total += 1;
   }
-  var highHours = START_WATCH_DEFAULT_HIGH_HOURS_.slice();
+  var highHours = HEARTBEAT_DEFAULT_HIGH_HOURS_.slice();
   if (total >= 20) {
     var mean = total / 24;
     var threshold = Math.max(3, mean * 1.5);
@@ -538,45 +538,45 @@ function startWatchPlan_(records, nowMs) {
       .slice(0, 6);
   }
   return {
-    version: START_WATCH_PLAN_VERSION_,
+    version: HEARTBEAT_PLAN_VERSION_,
     highHours: highHours,
-    highMinutes: START_WATCH_HIGH_MINUTES_,
-    lowMinutes: START_WATCH_LOW_MINUTES_,
+    highMinutes: HEARTBEAT_HIGH_MINUTES_,
+    lowMinutes: HEARTBEAT_LOW_MINUTES_,
     sampleStarts: total,
     updatedAt: new Date(nowMs || Date.now()).toISOString(),
   };
 }
 
-function startWatchHour_(nowMs) {
+function heartbeatHour_(nowMs) {
   return Number(Utilities.formatDate(new Date(nowMs), 'Asia/Hong_Kong', 'H'));
 }
 
-function startWatchDue_(plan, nowMs, lastCheckAt) {
-  var interval = (plan.highHours || []).indexOf(startWatchHour_(nowMs)) !== -1
+function heartbeatDue_(plan, nowMs, lastCheckAt) {
+  var interval = (plan.highHours || []).indexOf(heartbeatHour_(nowMs)) !== -1
     ? Number(plan.highMinutes || 1)
-    : Number(plan.lowMinutes || 15);
+    : Number(plan.lowMinutes || 30);
   return !lastCheckAt || nowMs - lastCheckAt >= interval * 60000;
 }
 
-function refreshStartWatchPlan_(nowMs) {
-  var plan = startWatchPlan_(readLog_(), nowMs);
-  PropertiesService.getScriptProperties().setProperty('START_WATCH_PLAN', JSON.stringify(plan));
+function refreshHeartbeatPlan_(nowMs) {
+  var plan = heartbeatPlan_(readLog_(), nowMs);
+  PropertiesService.getScriptProperties().setProperty('HEARTBEAT_PLAN', JSON.stringify(plan));
   return plan;
 }
 
-function installStartWatch() {
+function installHeartbeat() {
   var existing = ScriptApp.getProjectTriggers().filter(function (trigger) {
-    return trigger.getHandlerFunction() === 'startWatchTick';
+    return trigger.getHandlerFunction() === 'heartbeatTick';
   });
   existing.forEach(function (trigger) { ScriptApp.deleteTrigger(trigger); });
-  refreshStartWatchPlan_(Date.now());
-  ScriptApp.newTrigger('startWatchTick').timeBased().everyMinutes(1).create();
+  refreshHeartbeatPlan_(Date.now());
+  ScriptApp.newTrigger('heartbeatTick').timeBased().everyMinutes(1).create();
   return { ok: true, minutes: 1, replaced: existing.length };
 }
 
-function removeStartWatch() {
+function removeHeartbeat() {
   var existing = ScriptApp.getProjectTriggers().filter(function (trigger) {
-    return trigger.getHandlerFunction() === 'startWatchTick';
+    return trigger.getHandlerFunction() === 'heartbeatTick';
   });
   existing.forEach(function (trigger) { ScriptApp.deleteTrigger(trigger); });
   return { ok: true, removed: existing.length };
@@ -592,21 +592,21 @@ Expected: 3 PASS.
 - [ ] **Step 5: Commit**
 
 ```bash
-git add apps-script/StartWatch.gs test/apps-script-startwatch.test.mjs
-git commit -m "feat: add adaptive start watch plan"
+git add apps-script/Heartbeat.gs test/apps-script-startwatch.test.mjs
+git commit -m "feat: add adaptive heartbeat plan"
 ```
 
 ---
 
-### Task 4: StartWatch tick, identification, and auto-claim
+### Task 4: Heartbeat tick, identification, and auto-claim
 
 **Files:**
-- Modify: `apps-script/StartWatch.gs`
+- Modify: `apps-script/Heartbeat.gs`
 - Modify: `test/apps-script-startwatch.test.mjs`
 
 **Interfaces:**
-- Consumes: `startWatchPlan_`, `startWatchDue_`, `chargerLiveStatus_`, `readLatestSnapshot_`, `readDriveImageBase64_`, `vlmIdentify_`, `policyAllowsRows_`, `readCarPhotos_`, `appendLog_`, `appendNotification_`
-- Produces: `startWatchTick(event)` returning `{ ok, skipped?, claimed?, notification?, status? }`. The time-driven trigger calls it with an event object; any non-number argument uses `Date.now()`. Tests pass an explicit numeric now for determinism, and one test passes the trigger event object.
+- Consumes: `heartbeatPlan_`, `heartbeatDue_`, `chargerLiveStatus_`, `readLatestSnapshot_`, `readDriveImageBase64_`, `vlmIdentify_`, `policyAllowsRows_`, `readCarPhotos_`, `appendLog_`, `appendNotification_`
+- Produces: `heartbeatTick(event)` returning `{ ok, skipped?, claimed?, notification?, status? }`. The time-driven trigger calls it with an event object; any non-number argument uses `Date.now()`. Tests pass an explicit numeric now for determinism, and one test passes the trigger event object.
 
 - [ ] **Step 1: Write failing tick tests**
 
@@ -650,9 +650,9 @@ function tickEnv({ charging = true, vision = 'unknown', vlm = null } = {}) {
   return { env, calls: () => ({ visionCalls, vlmCalls }) };
 }
 
-test('startWatchTick creates one live claim and one start notification', () => {
+test('heartbeatTick creates one live claim and one start notification', () => {
   const { env } = tickEnv();
-  const result = plain(env.call('startWatchTick', Date.parse('2026-12-05T01:31:30.000Z')));
+  const result = plain(env.call('heartbeatTick', Date.parse('2026-12-05T01:31:30.000Z')));
   assert.equal(result.claimed, true);
   assert.equal(result.notification.type, 'start');
   const records = plain(env.call('readLog_'));
@@ -662,20 +662,20 @@ test('startWatchTick creates one live claim and one start notification', () => {
   assert.equal(plain(env.call('readNotifications_')).length, 1);
 });
 
-test('startWatchTick accepts the time-driven trigger event object', () => {
+test('heartbeatTick accepts the time-driven trigger event object', () => {
   // Apps Script calls a time-driven handler with an event object, not a number.
   // The object must never reach `new Date(...)`; the numeric now path is used.
   const { env } = tickEnv();
-  const result = plain(env.call('startWatchTick', { triggerUid: 't-1', authMode: 'FULL' }));
+  const result = plain(env.call('heartbeatTick', { triggerUid: 't-1', authMode: 'FULL' }));
   assert.equal(result.ok, true);
   assert.equal(result.claimed, true);
   assert.equal(result.notification.type, 'start');
-  const checkedAt = Date.parse(env.props.START_WATCH_LAST_CHECK_AT);
+  const checkedAt = Date.parse(env.props.HEARTBEAT_LAST_CHECK_AT);
   assert.equal(Number.isNaN(checkedAt), false);
   assert.ok(Math.abs(Date.now() - checkedAt) < 60000);
 });
 
-test('startWatchTick retries the start row after a notification append failure', () => {
+test('heartbeatTick retries the start row after a notification append failure', () => {
   const { env } = tickEnv();
   const appendNotification = env.context.appendNotification_;
   let failures = 0;
@@ -687,18 +687,18 @@ test('startWatchTick retries the start row after a notification append failure',
     return appendNotification(event);
   };
   assert.throws(
-    () => env.call('startWatchTick', Date.parse('2026-12-05T01:31:30.000Z')),
+    () => env.call('heartbeatTick', Date.parse('2026-12-05T01:31:30.000Z')),
     /Notifications sheet unavailable/,
   );
   // The live claim exists, but the episode stays retryable so the start row is
-  // not lost; without clearing START_WATCH_ATTEMPTED the end gate would also
+  // not lost; without clearing HEARTBEAT_ATTEMPTED the end gate would also
   // suppress the end row for this session.
   const claimed = plain(env.call('readLog_'));
   assert.equal(claimed.length, 1);
-  assert.equal(env.props.START_WATCH_ATTEMPTED, undefined);
+  assert.equal(env.props.HEARTBEAT_ATTEMPTED, undefined);
   assert.equal(plain(env.call('readNotifications_')).length, 0);
 
-  const retry = plain(env.call('startWatchTick', Date.parse('2026-12-05T01:32:30.000Z')));
+  const retry = plain(env.call('heartbeatTick', Date.parse('2026-12-05T01:32:30.000Z')));
   assert.equal(retry.claimed, true);
   assert.equal(retry.claim.id, claimed[0].id);
   const notifications = plain(env.call('readNotifications_'));
@@ -706,26 +706,26 @@ test('startWatchTick retries the start row after a notification append failure',
   assert.equal(notifications[0].eventKey, claimed[0].id + ':start');
 });
 
-test('startWatchTick is idempotent for the same charging episode', () => {
+test('heartbeatTick is idempotent for the same charging episode', () => {
   const { env, calls } = tickEnv();
-  env.call('startWatchTick', Date.parse('2026-12-05T01:31:30.000Z'));
-  const second = plain(env.call('startWatchTick', Date.parse('2026-12-05T01:32:30.000Z')));
+  env.call('heartbeatTick', Date.parse('2026-12-05T01:31:30.000Z'));
+  const second = plain(env.call('heartbeatTick', Date.parse('2026-12-05T01:32:30.000Z')));
   assert.equal(second.skipped, 'attempted');
   assert.equal(plain(env.call('readLog_')).length, 1);
   assert.equal(plain(env.call('readNotifications_')).length, 1);
 });
 
-test('startWatchTick sends nothing when identification fails', () => {
+test('heartbeatTick sends nothing when identification fails', () => {
   const { env } = tickEnv({ vlm: '{"carId":"unknown","confidence":0.2,"reason":"unclear"}' });
-  const result = plain(env.call('startWatchTick', Date.parse('2026-12-05T01:31:30.000Z')));
+  const result = plain(env.call('heartbeatTick', Date.parse('2026-12-05T01:31:30.000Z')));
   assert.equal(result.claimed, false);
   assert.equal(plain(env.call('readLog_')).length, 0);
   assert.equal(plain(env.call('readNotifications_')).length, 0);
 });
 
-test('startWatchTick does nothing when the charger is idle', () => {
+test('heartbeatTick does nothing when the charger is idle', () => {
   const { env } = tickEnv({ charging: false });
-  const result = plain(env.call('startWatchTick', Date.parse('2026-12-05T01:31:30.000Z')));
+  const result = plain(env.call('heartbeatTick', Date.parse('2026-12-05T01:31:30.000Z')));
   assert.equal(result.skipped, 'not_charging');
   assert.equal(plain(env.call('readLog_')).length, 0);
 });
@@ -733,22 +733,22 @@ test('startWatchTick does nothing when the charger is idle', () => {
 
 - [ ] **Step 2: Run tests to verify they fail**
 
-Run: `node --test test/apps-script-startwatch.test.mjs --test-name-pattern "startWatchTick"`
+Run: `node --test test/apps-script-startwatch.test.mjs --test-name-pattern "heartbeatTick"`
 
-Expected: FAIL with `startWatchTick is not defined`.
+Expected: FAIL with `heartbeatTick is not defined`.
 
 - [ ] **Step 3: Implement the tick**
 
-Add to `apps-script/StartWatch.gs`:
+Add to `apps-script/Heartbeat.gs`:
 
 ```js
-function startWatchResetEpisode_() {
+function heartbeatResetEpisode_() {
   var props = PropertiesService.getScriptProperties();
-  props.deleteProperty('START_WATCH_EPISODE');
-  props.deleteProperty('START_WATCH_ATTEMPTED');
+  props.deleteProperty('HEARTBEAT_EPISODE');
+  props.deleteProperty('HEARTBEAT_ATTEMPTED');
 }
 
-function startWatchMatch_(image, plan) {
+function heartbeatMatch_(image, plan) {
   var vlm = vlmIdentify_(image, plan.cars, plan.minConfidence, plan.vlmModel, plan.photos, plan.lighting);
   if (vlm.status !== 'matched' || !vlm.usedReferences) return vlm;
   if (!policyAllowsRows_(plan.feedback, plan.policy.minSamples, plan.policy.minPrecision, 'vlm', vlm.car, plan.lighting)) {
@@ -757,7 +757,7 @@ function startWatchMatch_(image, plan) {
   return vlm;
 }
 
-function startWatchClaim_(match, snapshot, nowMs) {
+function heartbeatClaim_(match, snapshot, nowMs) {
   var car = findCar_(match.car);
   if (!car || !car.active) return null;
   var records = readLog_();
@@ -786,40 +786,40 @@ function startWatchClaim_(match, snapshot, nowMs) {
   return claim;
 }
 
-function startWatchTick(event) {
+function heartbeatTick(event) {
   var now = typeof event === 'number' ? event : Date.now();
   var props = PropertiesService.getScriptProperties();
   var plan = null;
-  try { plan = JSON.parse(props.getProperty('START_WATCH_PLAN') || 'null'); } catch (error) { plan = null; }
+  try { plan = JSON.parse(props.getProperty('HEARTBEAT_PLAN') || 'null'); } catch (error) { plan = null; }
   if (!plan || !plan.updatedAt || now - Date.parse(plan.updatedAt) > 86400000) {
-    plan = refreshStartWatchPlan_(now);
+    plan = refreshHeartbeatPlan_(now);
   }
-  var lastCheck = Date.parse(props.getProperty('START_WATCH_LAST_CHECK_AT') || '');
-  if (!startWatchDue_(plan, now, lastCheck)) return { ok: true, skipped: 'not_due' };
-  props.setProperty('START_WATCH_LAST_CHECK_AT', new Date(now).toISOString());
+  var lastCheck = Date.parse(props.getProperty('HEARTBEAT_LAST_CHECK_AT') || '');
+  if (!heartbeatDue_(plan, now, lastCheck)) return { ok: true, skipped: 'not_due' };
+  props.setProperty('HEARTBEAT_LAST_CHECK_AT', new Date(now).toISOString());
 
   var status = chargerLiveStatus_();
   if (!status.available) return { ok: true, skipped: 'status_unavailable' };
   if (!status.charging) {
-    startWatchResetEpisode_();
+    heartbeatResetEpisode_();
     return { ok: true, skipped: 'not_charging' };
   }
-  var episode = props.getProperty('START_WATCH_EPISODE');
+  var episode = props.getProperty('HEARTBEAT_EPISODE');
   if (!episode) {
-    props.setProperty('START_WATCH_EPISODE', new Date(now).toISOString());
-    props.deleteProperty('START_WATCH_ATTEMPTED');
+    props.setProperty('HEARTBEAT_EPISODE', new Date(now).toISOString());
+    props.deleteProperty('HEARTBEAT_ATTEMPTED');
   }
-  if (props.getProperty('START_WATCH_ATTEMPTED') === 'true') return { ok: true, skipped: 'attempted' };
+  if (props.getProperty('HEARTBEAT_ATTEMPTED') === 'true') return { ok: true, skipped: 'attempted' };
 
   var config = readConfigMap_().values;
   var engine = String(configRaw_(config, 'vision.engine', 'plate') || 'plate').toLowerCase();
   if (engine === 'off') {
-    props.setProperty('START_WATCH_ATTEMPTED', 'true');
+    props.setProperty('HEARTBEAT_ATTEMPTED', 'true');
     return { ok: true, skipped: 'vision_off' };
   }
   var snapshot = readLatestSnapshot_();
   if (!snapshot) {
-    props.setProperty('START_WATCH_ATTEMPTED', 'true');
+    props.setProperty('HEARTBEAT_ATTEMPTED', 'true');
     return { ok: true, skipped: 'no_snapshot' };
   }
   var image = readDriveImageBase64_(snapshot.driveFileId);
@@ -835,13 +835,13 @@ function startWatchTick(event) {
       minPrecision: configNumber_(config, 'policy.minPrecision', 0.9, 0.5, 0.99),
     },
   };
-  var match = startWatchMatch_(image, planForMatch);
-  props.setProperty('START_WATCH_ATTEMPTED', 'true');
+  var match = heartbeatMatch_(image, planForMatch);
+  props.setProperty('HEARTBEAT_ATTEMPTED', 'true');
   if (match.status !== 'matched' || !match.car) {
     return { ok: true, skipped: 'unknown', status: match.status };
   }
   var claim = withScriptLock_(function () {
-    var created = startWatchClaim_(match, snapshot, now);
+    var created = heartbeatClaim_(match, snapshot, now);
     if (!created) return null;
     var notification;
     try {
@@ -859,7 +859,7 @@ function startWatchTick(event) {
       // tick instead of losing it (and with it the end row): clearing the
       // attempt lets the existing-claim path recreate it, and the eventKey
       // dedupe keeps a partially written row from duplicating.
-      props.deleteProperty('START_WATCH_ATTEMPTED');
+      props.deleteProperty('HEARTBEAT_ATTEMPTED');
       throw error;
     }
     return { claim: created, notification: notification };
@@ -871,14 +871,14 @@ function startWatchTick(event) {
 
 - [ ] **Step 4: Run tests to verify they pass**
 
-Run: `node --test test/apps-script-startwatch.test.mjs --test-name-pattern "startWatchTick"`
+Run: `node --test test/apps-script-startwatch.test.mjs --test-name-pattern "heartbeatTick"`
 
 Expected: 6 PASS (the event-object contract and the notification-append retry are part of this task).
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add apps-script/StartWatch.gs test/apps-script-startwatch.test.mjs
+git add apps-script/Heartbeat.gs test/apps-script-startwatch.test.mjs
 git commit -m "feat: auto-claim at charging start"
 ```
 
@@ -887,7 +887,7 @@ git commit -m "feat: auto-claim at charging start"
 ### Task 5: Enqueue end notification after sync completion
 
 **Files:**
-- Modify: `apps-script/StartWatch.gs`
+- Modify: `apps-script/Heartbeat.gs`
 - Modify: `apps-script/Tesla.gs`
 - Modify: `test/apps-script-startwatch.test.mjs`
 
@@ -945,7 +945,7 @@ Expected: FAIL with `enqueueEndNotification_ is not defined`.
 
 - [ ] **Step 3: Implement end notifications and wire sync**
 
-Add to `apps-script/StartWatch.gs`:
+Add to `apps-script/Heartbeat.gs`:
 
 ```js
 function notificationCost_(record, rates) {
@@ -996,7 +996,7 @@ Expected: 2 PASS.
 - [ ] **Step 5: Commit**
 
 ```bash
-git add apps-script/StartWatch.gs apps-script/Tesla.gs test/apps-script-startwatch.test.mjs
+git add apps-script/Heartbeat.gs apps-script/Tesla.gs test/apps-script-startwatch.test.mjs
 git commit -m "feat: enqueue end notifications after sync"
 ```
 
@@ -1217,8 +1217,8 @@ git commit -m "refactor: remove manual start UI and QR auto-start"
 - Modify: `docs/superpowers/specs/2026-12-05-whatsapp-charging-notifications-design.md` only if verification exposes a mismatch
 
 **Interfaces:**
-- Adds: `installStartWatch()`, `removeStartWatch()`, `START_WATCH_PLAN`, `startWatchTick`
-- Documents: no manual start; startWatch auto-claim; signed outbox; P1/P2 gate
+- Adds: `installHeartbeat()`, `removeHeartbeat()`, `HEARTBEAT_PLAN`, `heartbeatTick`
+- Documents: no manual start; heartbeat auto-claim; signed outbox; P1/P2 gate
 
 - [ ] **Step 1: Update README and AGENTS**
 
@@ -1226,13 +1226,13 @@ In `README.md`:
 
 - Remove manual-start feature copy, QR auto-start copy, and `append` API documentation.
 - Add `Notifications` to the tabs list and document its role.
-- Add `startWatchTick`, `installStartWatch`, `removeStartWatch`, `START_WATCH_PLAN`, `outbox`, and `ackNotification`.
+- Add `heartbeatTick`, `installHeartbeat`, `removeHeartbeat`, `HEARTBEAT_PLAN`, `outbox`, and `ackNotification`.
 - State that auto-claim is evidence-backed and failure is silent.
 - State that `waBot.enabled` is P2 and has no effect in P1.
 
 In `AGENTS.md`:
 
-- Add `startWatchTick`, `START_WATCH_PLAN`, and `outbox` to the verification/high-risk sections.
+- Add `heartbeatTick`, `HEARTBEAT_PLAN`, and `outbox` to the verification/high-risk sections.
 - Require Phase 1 live verification before P2.
 - Add the WhatsApp isolation rules: one group JID, no inbound handlers, no history sync, no other JIDs, no chat content in logs.
 
@@ -1251,10 +1251,10 @@ Expected: all PASS.
 
 Use the deployment procedure in `AGENTS.md`:
 
-- Verify live Apps Script file list includes `StartWatch.gs`, `Vision.gs`, `Rates.gs`, `Code.gs`, `Logic.gs`, `SheetRepo.gs`, `Tesla.gs`.
+- Verify live Apps Script file list includes `Heartbeat.gs`, `Vision.gs`, `Rates.gs`, `Code.gs`, `Logic.gs`, `SheetRepo.gs`, `Tesla.gs`.
 - Deploy a new version on the active deployment; keep the URL.
-- Run `installStartWatch()` from the editor.
-- Confirm `START_WATCH_PLAN` exists and has `highHours`, `highMinutes`, `lowMinutes`.
+- Run `installHeartbeat()` from the editor.
+- Confirm `HEARTBEAT_PLAN` exists and has `highHours`, `highMinutes`, `lowMinutes`.
 - Deploy the frontend.
 
 - [ ] **Step 4: Live Phase 1 verification**
@@ -1263,7 +1263,7 @@ Verify:
 
 - Family page has no start button.
 - QR encodes only `?car=<id>`.
-- While charging, `startWatchTick` creates one live claim and one `start` Notifications row.
+- While charging, `heartbeatTick` creates one live claim and one `start` Notifications row.
 - A second tick in the same episode creates no duplicate.
 - `outbox` with a valid signature returns the pending row; invalid signature is rejected.
 - Completing and syncing the session creates one `end` row with kWh/cost.
@@ -1964,8 +1964,8 @@ No TBD/TODO placeholders remain. The plan contains exact paths, signatures, comm
 
 ### Type consistency
 
-- Event fields match between `SheetRepo.gs`, `StartWatch.gs`, `poller.mjs`, and `messages.mjs`.
-- `startWatchTick(event)` is called by the trigger with an event object (it falls back to `Date.now()` for any non-number argument); tests pass either an explicit numeric now or the event object.
-- `startWatchPlan_` returns the same `highHours`, `highMinutes`, and `lowMinutes` fields used by `startWatchDue_`.
-- `outbox`/`ackNotification` canonical strings match between `StartWatch.gs` and `outbox-client.mjs`.
+- Event fields match between `SheetRepo.gs`, `Heartbeat.gs`, `poller.mjs`, and `messages.mjs`.
+- `heartbeatTick(event)` is called by the trigger with an event object (it falls back to `Date.now()` for any non-number argument); tests pass either an explicit numeric now or the event object.
+- `heartbeatPlan_` returns the same `highHours`, `highMinutes`, and `lowMinutes` fields used by `heartbeatDue_`.
+- `outbox`/`ackNotification` canonical strings match between `Heartbeat.gs` and `outbox-client.mjs`.
 - `sendToConfiguredGroup()` is the only sender call site.

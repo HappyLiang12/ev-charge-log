@@ -45,16 +45,41 @@ function ackNotificationAction_(data) {
   };
 }
 
-// Adaptive start watch. The plan derives high-probability charging hours from the
+// Adaptive heartbeat. The plan derives high-probability charging hours from the
 // last 90 days of Log starts so the one-minute trigger only does the expensive
 // status call when charging actually tends to begin.
 
-var START_WATCH_DEFAULT_HIGH_HOURS_ = [9, 21, 22, 23];
-var START_WATCH_HIGH_MINUTES_ = 1;
-var START_WATCH_LOW_MINUTES_ = 15;
-var START_WATCH_PLAN_VERSION_ = 1;
+var HEARTBEAT_DEFAULT_HIGH_HOURS_ = [9, 21, 22, 23];
+var HEARTBEAT_HIGH_MINUTES_ = 1;
+var HEARTBEAT_LOW_MINUTES_ = 30;
+var HEARTBEAT_PLAN_VERSION_ = 1;
 
-function startWatchPlan_(records, nowMs) {
+function heartbeatProp_(props, name) {
+  var current = props.getProperty('HEARTBEAT_' + name);
+  if (current !== null) return current;
+  return props.getProperty('START_WATCH_' + name);
+}
+
+function heartbeatSet_(props, name, value) {
+  props.setProperty('HEARTBEAT_' + name, value);
+  props.deleteProperty('START_WATCH_' + name);
+}
+
+function heartbeatDelete_(props, name) {
+  props.deleteProperty('HEARTBEAT_' + name);
+  props.deleteProperty('START_WATCH_' + name);
+}
+
+function heartbeatMigrate_(props) {
+  ['PLAN', 'LAST_CHECK_AT', 'EPISODE', 'ATTEMPTED'].forEach(function (name) {
+    if (props.getProperty('HEARTBEAT_' + name) !== null) return;
+    var legacy = props.getProperty('START_WATCH_' + name);
+    if (legacy !== null) props.setProperty('HEARTBEAT_' + name, legacy);
+    props.deleteProperty('START_WATCH_' + name);
+  });
+}
+
+function heartbeatPlan_(records, nowMs) {
   var now = new Date(nowMs || Date.now());
   var cutoff = now.getTime() - 90 * 86400000;
   var counts = {};
@@ -68,7 +93,7 @@ function startWatchPlan_(records, nowMs) {
     counts[hour] = (counts[hour] || 0) + 1;
     total += 1;
   }
-  var highHours = START_WATCH_DEFAULT_HIGH_HOURS_.slice();
+  var highHours = HEARTBEAT_DEFAULT_HIGH_HOURS_.slice();
   if (total >= 20) {
     var mean = total / 24;
     var threshold = Math.max(3, mean * 1.5);
@@ -79,45 +104,49 @@ function startWatchPlan_(records, nowMs) {
       .slice(0, 6);
   }
   return {
-    version: START_WATCH_PLAN_VERSION_,
+    version: HEARTBEAT_PLAN_VERSION_,
     highHours: highHours,
-    highMinutes: START_WATCH_HIGH_MINUTES_,
-    lowMinutes: START_WATCH_LOW_MINUTES_,
+    highMinutes: HEARTBEAT_HIGH_MINUTES_,
+    lowMinutes: HEARTBEAT_LOW_MINUTES_,
     sampleStarts: total,
     updatedAt: new Date(nowMs || Date.now()).toISOString(),
   };
 }
 
-function startWatchHour_(nowMs) {
+function heartbeatHour_(nowMs) {
   return Number(Utilities.formatDate(new Date(nowMs), 'Asia/Hong_Kong', 'H'));
 }
 
-function startWatchDue_(plan, nowMs, lastCheckAt) {
-  var interval = (plan.highHours || []).indexOf(startWatchHour_(nowMs)) !== -1
+function heartbeatDue_(plan, nowMs, lastCheckAt) {
+  var interval = (plan.highHours || []).indexOf(heartbeatHour_(nowMs)) !== -1
     ? Number(plan.highMinutes || 1)
-    : Number(plan.lowMinutes || 15);
+    : Number(plan.lowMinutes || 30);
   return !lastCheckAt || nowMs - lastCheckAt >= interval * 60000;
 }
 
-function refreshStartWatchPlan_(nowMs) {
-  var plan = startWatchPlan_(readLog_(), nowMs);
-  PropertiesService.getScriptProperties().setProperty('START_WATCH_PLAN', JSON.stringify(plan));
+function refreshHeartbeatPlan_(nowMs) {
+  var plan = heartbeatPlan_(readLog_(), nowMs);
+  heartbeatSet_(PropertiesService.getScriptProperties(), 'PLAN', JSON.stringify(plan));
   return plan;
 }
 
-function installStartWatch() {
+function installHeartbeat() {
+  var props = PropertiesService.getScriptProperties();
   var existing = ScriptApp.getProjectTriggers().filter(function (trigger) {
-    return trigger.getHandlerFunction() === 'startWatchTick';
+    var handler = trigger.getHandlerFunction();
+    return handler === 'heartbeatTick' || handler === 'startWatchTick';
   });
   existing.forEach(function (trigger) { ScriptApp.deleteTrigger(trigger); });
-  refreshStartWatchPlan_(Date.now());
-  ScriptApp.newTrigger('startWatchTick').timeBased().everyMinutes(1).create();
+  heartbeatMigrate_(props);
+  refreshHeartbeatPlan_(Date.now());
+  ScriptApp.newTrigger('heartbeatTick').timeBased().everyMinutes(1).create();
   return { ok: true, minutes: 1, replaced: existing.length };
 }
 
-function removeStartWatch() {
+function removeHeartbeat() {
   var existing = ScriptApp.getProjectTriggers().filter(function (trigger) {
-    return trigger.getHandlerFunction() === 'startWatchTick';
+    var handler = trigger.getHandlerFunction();
+    return handler === 'heartbeatTick' || handler === 'startWatchTick';
   });
   existing.forEach(function (trigger) { ScriptApp.deleteTrigger(trigger); });
   return { ok: true, removed: existing.length };
@@ -126,17 +155,17 @@ function removeStartWatch() {
 // One attempt per charging episode: the flags are cleared only when a status
 // read shows the charger is idle, so a failed identification is never retried
 // inside the same session and later manual claims stay possible.
-function startWatchResetEpisode_() {
+function heartbeatResetEpisode_() {
   var props = PropertiesService.getScriptProperties();
-  props.deleteProperty('START_WATCH_EPISODE');
-  props.deleteProperty('START_WATCH_ATTEMPTED');
+  heartbeatDelete_(props, 'EPISODE');
+  heartbeatDelete_(props, 'ATTEMPTED');
 }
 
-// StartWatch identifies with the DeepSeek VLM directly: the charger-slot crop
+// Heartbeat identifies with the DeepSeek VLM directly: the charger-slot crop
 // does not reliably contain a plate, so plate OCR is intentionally skipped.
 // Only an evidence-backed VLM match counts: the result must have attached
 // reference photos and pass the feedback precision gate.
-function startWatchMatch_(image, plan) {
+function heartbeatMatch_(image, plan) {
   var vlm = vlmIdentify_(image, plan.cars, plan.minConfidence, plan.vlmModel, plan.photos, plan.lighting);
   if (vlm.status !== 'matched' || !vlm.car) return vlm;
   if (!vlm.usedReferences) {
@@ -148,7 +177,7 @@ function startWatchMatch_(image, plan) {
   return vlm;
 }
 
-function startWatchClaim_(match, snapshot, nowMs) {
+function heartbeatClaim_(match, snapshot, nowMs) {
   var car = findCar_(match.car);
   if (!car || !car.active) return null;
   var records = readLog_();
@@ -211,23 +240,23 @@ function enqueueEndNotification_(record) {
 // The time-driven trigger passes an event object, not a number. Any non-number
 // argument falls back to the current time so the event object never reaches
 // `new Date(...)` (which would throw "Invalid time value" on every tick).
-function startWatchTick(event) {
+function heartbeatTick(event) {
   var now = typeof event === 'number' ? event : Date.now();
   var props = PropertiesService.getScriptProperties();
   var plan = null;
-  try { plan = JSON.parse(props.getProperty('START_WATCH_PLAN') || 'null'); } catch (error) { plan = null; }
+  try { plan = JSON.parse(heartbeatProp_(props, 'PLAN') || 'null'); } catch (error) { plan = null; }
   if (!plan || !plan.updatedAt || now - Date.parse(plan.updatedAt) > 86400000) {
-    plan = refreshStartWatchPlan_(now);
+    plan = refreshHeartbeatPlan_(now);
   }
-  var lastCheck = Date.parse(props.getProperty('START_WATCH_LAST_CHECK_AT') || '');
-  if (!startWatchDue_(plan, now, lastCheck)) return { ok: true, skipped: 'not_due', claimed: false };
-  props.setProperty('START_WATCH_LAST_CHECK_AT', new Date(now).toISOString());
+  var lastCheck = Date.parse(heartbeatProp_(props, 'LAST_CHECK_AT') || '');
+  if (!heartbeatDue_(plan, now, lastCheck)) return { ok: true, skipped: 'not_due', claimed: false };
+  heartbeatSet_(props, 'LAST_CHECK_AT', new Date(now).toISOString());
 
   var status = chargerLiveStatus_();
   if (!status.available) return { ok: true, skipped: 'status_unavailable', claimed: false };
   if (!status.charging) {
-    var endedEpisode = props.getProperty('START_WATCH_EPISODE');
-    startWatchResetEpisode_();
+    var endedEpisode = heartbeatProp_(props, 'EPISODE');
+    heartbeatResetEpisode_();
     if (!endedEpisode) return { ok: true, skipped: 'not_charging', claimed: false };
     // The scheduled sync is only every 30 minutes. A completed live episode
     // should enqueue its end notification promptly, so run one full sync now.
@@ -237,7 +266,7 @@ function startWatchTick(event) {
       endSync = syncAction_({});
     } catch (error) {
       endSyncError = String(error.message || error);
-      cleanupWarn_('start watch end sync failed: ' + endSyncError);
+      cleanupWarn_('heartbeat end sync failed: ' + endSyncError);
     }
     return {
       ok: true,
@@ -251,24 +280,24 @@ function startWatchTick(event) {
       endSyncError: endSyncError || undefined,
     };
   }
-  var episode = props.getProperty('START_WATCH_EPISODE');
+  var episode = heartbeatProp_(props, 'EPISODE');
   if (!episode) {
-    props.setProperty('START_WATCH_EPISODE', new Date(now).toISOString());
-    props.deleteProperty('START_WATCH_ATTEMPTED');
+    heartbeatSet_(props, 'EPISODE', new Date(now).toISOString());
+    heartbeatDelete_(props, 'ATTEMPTED');
   }
-  if (props.getProperty('START_WATCH_ATTEMPTED') === 'true') return { ok: true, skipped: 'attempted', claimed: false };
+  if (heartbeatProp_(props, 'ATTEMPTED') === 'true') return { ok: true, skipped: 'attempted', claimed: false };
 
   // vision.engine=off is the only disable: no image read, no VLM, no claim, no
   // notification. Any other value drives the VLM directly (never plate OCR).
   var config = readConfigMap_().values;
   var engine = String(configRaw_(config, 'vision.engine', 'plate') || 'plate').toLowerCase();
   if (engine === 'off') {
-    props.setProperty('START_WATCH_ATTEMPTED', 'true');
+    heartbeatSet_(props, 'ATTEMPTED', 'true');
     return { ok: true, skipped: 'vision_off', claimed: false };
   }
   var snapshot = readLatestSnapshot_();
   if (!snapshot) {
-    props.setProperty('START_WATCH_ATTEMPTED', 'true');
+    heartbeatSet_(props, 'ATTEMPTED', 'true');
     return { ok: true, skipped: 'no_snapshot', claimed: false };
   }
   var image = readDriveImageBase64_(snapshot.driveFileId);
@@ -284,13 +313,13 @@ function startWatchTick(event) {
       minPrecision: configNumber_(config, 'policy.minPrecision', 0.9, 0.5, 0.99),
     },
   };
-  var match = startWatchMatch_(image, planForMatch);
-  props.setProperty('START_WATCH_ATTEMPTED', 'true');
+  var match = heartbeatMatch_(image, planForMatch);
+  heartbeatSet_(props, 'ATTEMPTED', 'true');
   if (match.status !== 'matched' || !match.car) {
     return { ok: true, skipped: 'unknown', status: match.status, claimed: false };
   }
   var claim = withScriptLock_(function () {
-    var created = startWatchClaim_(match, snapshot, now);
+    var created = heartbeatClaim_(match, snapshot, now);
     if (!created) return null;
     var notification;
     try {
@@ -308,7 +337,7 @@ function startWatchTick(event) {
       // tick instead of losing it (and with it the end row): clearing the
       // attempt lets the existing-claim path recreate it, and the eventKey
       // dedupe keeps a partially written row from duplicating.
-      props.deleteProperty('START_WATCH_ATTEMPTED');
+      heartbeatDelete_(props, 'ATTEMPTED');
       throw error;
     }
     return { claim: created, notification: notification };

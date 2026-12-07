@@ -13,37 +13,37 @@ function hkRecord(hour, id) {
   };
 }
 
-test('startWatchPlan_ finds high-probability HKT hours and caps at six', () => {
+test('heartbeatPlan_ finds high-probability HKT hours and caps at six', () => {
   const records = [];
   for (let i = 0; i < 10; i += 1) records.push(hkRecord(21, `h21-${i}`));
   for (let i = 0; i < 8; i += 1) records.push(hkRecord(9, `h9-${i}`));
   for (let i = 0; i < 2; i += 1) records.push(hkRecord(13, `h13-${i}`));
   const env = createAppsScriptEnv({ props: { SHEET_ID: 'fake-sheet' } });
-  const plan = plain(env.call('startWatchPlan_', records, Date.parse('2026-12-05T02:00:00.000Z')));
+  const plan = plain(env.call('heartbeatPlan_', records, Date.parse('2026-12-05T02:00:00.000Z')));
   assert.deepEqual(plan.highHours, [21, 9]);
   assert.equal(plan.highMinutes, 1);
-  assert.equal(plan.lowMinutes, 15);
+  assert.equal(plan.lowMinutes, 30);
 });
 
-test('startWatchPlan_ uses the default plan for a small sample', () => {
+test('heartbeatPlan_ uses the default plan for a small sample', () => {
   const env = createAppsScriptEnv({ props: { SHEET_ID: 'fake-sheet' } });
-  const plan = plain(env.call('startWatchPlan_', [hkRecord(9)], Date.parse('2026-12-05T02:00:00.000Z')));
+  const plan = plain(env.call('heartbeatPlan_', [hkRecord(9)], Date.parse('2026-12-05T02:00:00.000Z')));
   assert.deepEqual(plan.highHours, [9, 21, 22, 23]);
 });
 
-test('startWatchPlan_ caps the derived high hours at six', () => {
+test('heartbeatPlan_ caps the derived high hours at six', () => {
   const records = [];
   for (let hour = 0; hour < 7; hour += 1) {
     for (let i = 0; i < 10; i += 1) records.push(hkRecord(hour, `h${hour}-${i}`));
   }
   const env = createAppsScriptEnv({ props: { SHEET_ID: 'fake-sheet' } });
-  const plan = plain(env.call('startWatchPlan_', records, Date.parse('2026-12-05T02:00:00.000Z')));
+  const plan = plain(env.call('heartbeatPlan_', records, Date.parse('2026-12-05T02:00:00.000Z')));
   // 70 starts -> threshold max(3, 70/24*1.5) = 4.375, so all seven hours qualify.
   assert.equal(plan.sampleStarts, 70);
   assert.deepEqual(plan.highHours, [0, 1, 2, 3, 4, 5]);
 });
 
-test('startWatchPlan_ ignores starts older than the 90-day cutoff', () => {
+test('heartbeatPlan_ ignores starts older than the 90-day cutoff', () => {
   const now = Date.parse('2026-12-05T02:00:00.000Z');
   const cutoff = now - 90 * 86400000;
   const records = [];
@@ -53,78 +53,96 @@ test('startWatchPlan_ ignores starts older than the 90-day cutoff', () => {
   records.push({ id: 'just-outside', car: 'model3', startAt: new Date(cutoff - 1).toISOString(), source: 'tesla' });
   records.push({ id: 'on-cutoff', car: 'model3', startAt: new Date(cutoff).toISOString(), source: 'tesla' });
   const env = createAppsScriptEnv({ props: { SHEET_ID: 'fake-sheet' } });
-  const plan = plain(env.call('startWatchPlan_', records, now));
+  const plan = plain(env.call('heartbeatPlan_', records, now));
   // Only the record exactly on the cutoff counts; without the cutoff this would be 32 samples.
   assert.equal(plan.sampleStarts, 1);
   assert.deepEqual(plan.highHours, [9, 21, 22, 23]);
 });
 
-test('startWatchPlan_ excludes legacy-sourced starts', () => {
+test('heartbeatPlan_ excludes legacy-sourced starts', () => {
   const records = [];
   for (let i = 0; i < 30; i += 1) {
     records.push({ ...hkRecord(21, `legacy-${i}`), source: 'legacy' });
   }
   records.push(hkRecord(9, 'tesla-1'));
   const env = createAppsScriptEnv({ props: { SHEET_ID: 'fake-sheet' } });
-  const plan = plain(env.call('startWatchPlan_', records, Date.parse('2026-12-05T02:00:00.000Z')));
+  const plan = plain(env.call('heartbeatPlan_', records, Date.parse('2026-12-05T02:00:00.000Z')));
   // Without the legacy filter this would be 31 samples with hour 21 as the only high hour.
   assert.equal(plan.sampleStarts, 1);
   assert.deepEqual(plan.highHours, [9, 21, 22, 23]);
 });
 
 const tickTriggers = (env) => env.context.ScriptApp.getProjectTriggers()
-  .filter((trigger) => trigger.getHandlerFunction() === 'startWatchTick');
+  .filter((trigger) => trigger.getHandlerFunction() === 'heartbeatTick');
 
-test('installStartWatch creates exactly one one-minute trigger and writes the plan', () => {
+test('installHeartbeat creates exactly one one-minute trigger and writes the plan', () => {
   const env = createAppsScriptEnv({ props: { SHEET_ID: 'fake-sheet' } });
-  assert.deepEqual(plain(env.call('installStartWatch')), { ok: true, minutes: 1, replaced: 0 });
+  assert.deepEqual(plain(env.call('installHeartbeat')), { ok: true, minutes: 1, replaced: 0 });
   const triggers = env.context.ScriptApp.getProjectTriggers();
   assert.equal(triggers.length, 1);
-  assert.equal(triggers[0].getHandlerFunction(), 'startWatchTick');
+  assert.equal(triggers[0].getHandlerFunction(), 'heartbeatTick');
   assert.equal(triggers[0].minutes, 1); // fake exposes everyMinutes() on the trigger
-  const stored = JSON.parse(env.props.START_WATCH_PLAN);
+  const stored = JSON.parse(env.props.HEARTBEAT_PLAN);
   assert.equal(stored.version, 1);
   assert.deepEqual(stored.highHours, [9, 21, 22, 23]);
   assert.equal(stored.highMinutes, 1);
-  assert.equal(stored.lowMinutes, 15);
+  assert.equal(stored.lowMinutes, 30);
   assert.equal(stored.sampleStarts, 0);
   assert.equal(typeof stored.updatedAt, 'string');
 });
 
-test('installStartWatch replaces an existing startWatchTick trigger instead of adding one', () => {
+test('installHeartbeat replaces an existing heartbeatTick trigger instead of adding one', () => {
   const env = createAppsScriptEnv({ props: { SHEET_ID: 'fake-sheet' } });
-  env.call('installStartWatch');
+  env.call('installHeartbeat');
   const first = tickTriggers(env)[0];
-  assert.deepEqual(plain(env.call('installStartWatch')), { ok: true, minutes: 1, replaced: 1 });
+  assert.deepEqual(plain(env.call('installHeartbeat')), { ok: true, minutes: 1, replaced: 1 });
   const triggers = env.context.ScriptApp.getProjectTriggers();
   assert.equal(triggers.length, 1);
   assert.notEqual(tickTriggers(env)[0], first);
 });
 
-test('removeStartWatch deletes only startWatchTick triggers', () => {
+test('installHeartbeat replaces the legacy trigger and migrates old properties', () => {
+  const env = createAppsScriptEnv({
+    props: {
+      SHEET_ID: 'fake-sheet',
+      START_WATCH_EPISODE: '2026-12-05T01:00:00.000Z',
+      START_WATCH_ATTEMPTED: 'true',
+    },
+  });
+  env.context.ScriptApp.newTrigger('startWatchTick').timeBased().everyMinutes(1).create();
+  assert.deepEqual(plain(env.call('installHeartbeat')), { ok: true, minutes: 1, replaced: 1 });
+  assert.equal(tickTriggers(env).length, 1);
+  assert.equal(env.context.ScriptApp.getProjectTriggers().filter((t) => t.getHandlerFunction() === 'startWatchTick').length, 0);
+  assert.equal(env.props.HEARTBEAT_EPISODE, '2026-12-05T01:00:00.000Z');
+  assert.equal(env.props.HEARTBEAT_ATTEMPTED, 'true');
+  assert.equal(env.props.START_WATCH_EPISODE, undefined);
+  assert.equal(env.props.START_WATCH_ATTEMPTED, undefined);
+});
+
+test('removeHeartbeat deletes only heartbeatTick triggers', () => {
   const env = createAppsScriptEnv({ props: { SHEET_ID: 'fake-sheet' } });
   env.context.ScriptApp.newTrigger('syncTick').timeBased().everyMinutes(5).create();
-  env.call('installStartWatch');
+  env.call('installHeartbeat');
   assert.equal(env.context.ScriptApp.getProjectTriggers().length, 2);
-  assert.deepEqual(plain(env.call('removeStartWatch')), { ok: true, removed: 1 });
+  assert.deepEqual(plain(env.call('removeHeartbeat')), { ok: true, removed: 1 });
   const remaining = env.context.ScriptApp.getProjectTriggers();
   assert.equal(remaining.length, 1);
   assert.equal(remaining[0].getHandlerFunction(), 'syncTick');
   assert.equal(tickTriggers(env).length, 0);
-  assert.deepEqual(plain(env.call('removeStartWatch')), { ok: true, removed: 0 });
+  assert.deepEqual(plain(env.call('removeHeartbeat')), { ok: true, removed: 0 });
   assert.equal(env.context.ScriptApp.getProjectTriggers().length, 1);
 });
 
-test('startWatchDue_ honors high and low intervals', () => {
+test('heartbeatDue_ honors high and low intervals', () => {
   const env = createAppsScriptEnv({ props: { SHEET_ID: 'fake-sheet' } });
-  const plan = { highHours: [9], highMinutes: 1, lowMinutes: 15 };
+  const plan = { highHours: [9], highMinutes: 1, lowMinutes: 30 };
   const nine = Date.parse('2026-12-05T01:00:30.000Z'); // 09:00 HKT
-  assert.equal(env.call('startWatchDue_', plan, nine, nine - 60000), true);
-  assert.equal(env.call('startWatchDue_', plan, nine, nine - 30000), false);
-  assert.equal(env.call('startWatchDue_', plan, nine, nine - 20000), false);
+  assert.equal(env.call('heartbeatDue_', plan, nine, nine - 60000), true);
+  assert.equal(env.call('heartbeatDue_', plan, nine, nine - 30000), false);
+  assert.equal(env.call('heartbeatDue_', plan, nine, nine - 20000), false);
   const eleven = Date.parse('2026-12-05T03:00:30.000Z'); // 11:00 HKT
-  assert.equal(env.call('startWatchDue_', plan, eleven, eleven - 14 * 60000), false);
-  assert.equal(env.call('startWatchDue_', plan, eleven, eleven - 16 * 60000), true);
+  assert.equal(env.call('heartbeatDue_', plan, eleven, eleven - 29 * 60000), false);
+  assert.equal(env.call('heartbeatDue_', plan, eleven, eleven - 31 * 60000), true);
 });
 
 function tickEnv({ charging = true, vlm = null, engine = 'plate+vlm', photos, feedback } = {}) {
@@ -166,13 +184,13 @@ function tickEnv({ charging = true, vlm = null, engine = 'plate+vlm', photos, fe
   return { env, calls: () => ({ visionCalls, vlmCalls }) };
 }
 
-test('startWatchTick creates one live claim and one start notification', () => {
+test('heartbeatTick creates one live claim and one start notification', () => {
   const { env, calls } = tickEnv();
-  const result = plain(env.call('startWatchTick', Date.parse('2026-12-05T01:31:30.000Z')));
+  const result = plain(env.call('heartbeatTick', Date.parse('2026-12-05T01:31:30.000Z')));
   assert.equal(result.claimed, true);
   assert.equal(result.status, 'matched');
   assert.equal(result.notification.type, 'start');
-  // One VLM call with reference photos; startWatch never runs plate OCR.
+  // One VLM call with reference photos; heartbeat never runs plate OCR.
   assert.equal(calls().vlmCalls, 1);
   assert.equal(calls().visionCalls, 0);
   const records = plain(env.call('readLog_'));
@@ -182,15 +200,15 @@ test('startWatchTick creates one live claim and one start notification', () => {
   assert.equal(plain(env.call('readNotifications_')).length, 1);
 });
 
-test('startWatchTick accepts the time-driven trigger event object', () => {
+test('heartbeatTick accepts the time-driven trigger event object', () => {
   // Apps Script calls a time-driven handler with an event object, not a number.
   // The object must never reach `new Date(...)`; the numeric now path is used.
   const { env } = tickEnv();
-  const result = plain(env.call('startWatchTick', { triggerUid: 't-1', authMode: 'FULL' }));
+  const result = plain(env.call('heartbeatTick', { triggerUid: 't-1', authMode: 'FULL' }));
   assert.equal(result.ok, true);
   assert.equal(result.claimed, true);
   assert.equal(result.notification.type, 'start');
-  const checkedAt = Date.parse(env.props.START_WATCH_LAST_CHECK_AT);
+  const checkedAt = Date.parse(env.props.HEARTBEAT_LAST_CHECK_AT);
   assert.equal(Number.isNaN(checkedAt), false);
   assert.ok(Math.abs(Date.now() - checkedAt) < 60000);
   const records = plain(env.call('readLog_'));
@@ -199,22 +217,22 @@ test('startWatchTick accepts the time-driven trigger event object', () => {
   assert.equal(Number.isNaN(Date.parse(records[0].startAt)), false);
 });
 
-test('startWatchTick takes the event object skip path when the charger is idle', () => {
+test('heartbeatTick takes the event object skip path when the charger is idle', () => {
   const { env } = tickEnv({ charging: false });
-  const result = plain(env.call('startWatchTick', { triggerUid: 't-2', authMode: 'FULL' }));
+  const result = plain(env.call('heartbeatTick', { triggerUid: 't-2', authMode: 'FULL' }));
   assert.equal(result.skipped, 'not_charging');
   assert.equal(plain(env.call('readLog_')).length, 0);
 });
 
 function forceEndDue(env, now, episode) {
-  env.props.START_WATCH_PLAN = JSON.stringify({
-    highHours: [9], highMinutes: 1, lowMinutes: 15, updatedAt: new Date(now).toISOString(),
+  env.props.HEARTBEAT_PLAN = JSON.stringify({
+    highHours: [9], highMinutes: 1, lowMinutes: 30, updatedAt: new Date(now).toISOString(),
   });
-  env.props.START_WATCH_LAST_CHECK_AT = new Date(now - 60000).toISOString();
-  if (episode) env.props.START_WATCH_EPISODE = new Date(now - 10 * 60000).toISOString();
+  env.props.HEARTBEAT_LAST_CHECK_AT = new Date(now - 60000).toISOString();
+  if (episode) env.props.HEARTBEAT_EPISODE = new Date(now - 10 * 60000).toISOString();
 }
 
-test('startWatchTick runs one sync when an active charge ends', () => {
+test('heartbeatTick runs one sync when an active charge ends', () => {
   const now = Date.parse('2026-12-05T01:31:30.000Z');
   const { env } = tickEnv({ charging: false });
   forceEndDue(env, now, true);
@@ -223,36 +241,36 @@ test('startWatchTick runs one sync when an active charge ends', () => {
     syncCalls += 1;
     return { matched: 1, fetched: 1, skipped: false };
   };
-  const result = plain(env.call('startWatchTick', now));
+  const result = plain(env.call('heartbeatTick', now));
   assert.equal(syncCalls, 1);
   assert.equal(result.skipped, 'not_charging');
   assert.equal(result.endSync.matched, 1);
-  assert.equal(env.props.START_WATCH_EPISODE, undefined);
+  assert.equal(env.props.HEARTBEAT_EPISODE, undefined);
   assert.equal(plain(env.call('readLog_')).length, 0);
 });
 
-test('startWatchTick does not sync on idle without an active episode', () => {
+test('heartbeatTick does not sync on idle without an active episode', () => {
   const now = Date.parse('2026-12-05T01:31:30.000Z');
   const { env } = tickEnv({ charging: false });
   forceEndDue(env, now, false);
   let syncCalls = 0;
   env.context.syncAction_ = () => { syncCalls += 1; return { matched: 1 }; };
-  plain(env.call('startWatchTick', now));
+  plain(env.call('heartbeatTick', now));
   assert.equal(syncCalls, 0);
 });
 
-test('startWatchTick keeps the trigger healthy when the end sync fails', () => {
+test('heartbeatTick keeps the trigger healthy when the end sync fails', () => {
   const now = Date.parse('2026-12-05T01:31:30.000Z');
   const { env } = tickEnv({ charging: false });
   forceEndDue(env, now, true);
   env.context.syncAction_ = () => { throw new Error('network'); };
-  const result = plain(env.call('startWatchTick', now));
+  const result = plain(env.call('heartbeatTick', now));
   assert.equal(result.skipped, 'not_charging');
   assert.match(result.endSyncError, /network/);
-  assert.equal(env.props.START_WATCH_EPISODE, undefined);
+  assert.equal(env.props.HEARTBEAT_EPISODE, undefined);
 });
 
-test('startWatchTick retries the start row after a notification append failure', () => {
+test('heartbeatTick retries the start row after a notification append failure', () => {
   const { env } = tickEnv();
   const appendNotification = env.context.appendNotification_;
   let failures = 0;
@@ -264,18 +282,18 @@ test('startWatchTick retries the start row after a notification append failure',
     return appendNotification(event);
   };
   assert.throws(
-    () => env.call('startWatchTick', Date.parse('2026-12-05T01:31:30.000Z')),
+    () => env.call('heartbeatTick', Date.parse('2026-12-05T01:31:30.000Z')),
     /Notifications sheet unavailable/,
   );
   // The live claim exists, but the episode stays retryable so the start row is
-  // not lost; without clearing START_WATCH_ATTEMPTED the end gate would also
+  // not lost; without clearing HEARTBEAT_ATTEMPTED the end gate would also
   // suppress the end row for this session.
   const claimed = plain(env.call('readLog_'));
   assert.equal(claimed.length, 1);
-  assert.equal(env.props.START_WATCH_ATTEMPTED, undefined);
+  assert.equal(env.props.HEARTBEAT_ATTEMPTED, undefined);
   assert.equal(plain(env.call('readNotifications_')).length, 0);
 
-  const retry = plain(env.call('startWatchTick', Date.parse('2026-12-05T01:32:30.000Z')));
+  const retry = plain(env.call('heartbeatTick', Date.parse('2026-12-05T01:32:30.000Z')));
   assert.equal(retry.claimed, true);
   assert.equal(retry.claim.id, claimed[0].id);
   const notifications = plain(env.call('readNotifications_'));
@@ -283,14 +301,14 @@ test('startWatchTick retries the start row after a notification append failure',
   assert.equal(notifications[0].eventKey, claimed[0].id + ':start');
   assert.equal(notifications[0].recordId, claimed[0].id);
   // A third tick in the same episode neither re-identifies nor duplicates.
-  assert.equal(plain(env.call('startWatchTick', Date.parse('2026-12-05T01:33:30.000Z'))).skipped, 'attempted');
+  assert.equal(plain(env.call('heartbeatTick', Date.parse('2026-12-05T01:33:30.000Z'))).skipped, 'attempted');
   assert.equal(plain(env.call('readNotifications_')).length, 1);
 });
 
-test('startWatchTick is idempotent for the same charging episode', () => {
+test('heartbeatTick is idempotent for the same charging episode', () => {
   const { env, calls } = tickEnv();
-  env.call('startWatchTick', Date.parse('2026-12-05T01:31:30.000Z'));
-  const second = plain(env.call('startWatchTick', Date.parse('2026-12-05T01:32:30.000Z')));
+  env.call('heartbeatTick', Date.parse('2026-12-05T01:31:30.000Z'));
+  const second = plain(env.call('heartbeatTick', Date.parse('2026-12-05T01:32:30.000Z')));
   assert.equal(second.skipped, 'attempted');
   // A repeated tick inside the episode neither re-identifies nor duplicates.
   assert.equal(calls().vlmCalls, 1);
@@ -298,9 +316,9 @@ test('startWatchTick is idempotent for the same charging episode', () => {
   assert.equal(plain(env.call('readNotifications_')).length, 1);
 });
 
-test('startWatchTick sends nothing when identification fails', () => {
+test('heartbeatTick sends nothing when identification fails', () => {
   const { env, calls } = tickEnv({ vlm: '{"carId":"unknown","confidence":0.2,"reason":"unclear"}' });
-  const result = plain(env.call('startWatchTick', Date.parse('2026-12-05T01:31:30.000Z')));
+  const result = plain(env.call('heartbeatTick', Date.parse('2026-12-05T01:31:30.000Z')));
   assert.equal(result.claimed, false);
   assert.equal(result.skipped, 'unknown');
   assert.equal(calls().vlmCalls, 1);
@@ -309,22 +327,22 @@ test('startWatchTick sends nothing when identification fails', () => {
   assert.equal(plain(env.call('readNotifications_')).length, 0);
 });
 
-test('startWatchTick resets the episode flags when the charger is idle', () => {
+test('heartbeatTick resets the episode flags when the charger is idle', () => {
   const { env } = tickEnv({ charging: false });
-  env.props.START_WATCH_EPISODE = '2026-12-05T01:00:00.000Z';
-  env.props.START_WATCH_ATTEMPTED = 'true';
-  const result = plain(env.call('startWatchTick', Date.parse('2026-12-05T01:31:30.000Z')));
+  env.props.HEARTBEAT_EPISODE = '2026-12-05T01:00:00.000Z';
+  env.props.HEARTBEAT_ATTEMPTED = 'true';
+  const result = plain(env.call('heartbeatTick', Date.parse('2026-12-05T01:31:30.000Z')));
   assert.equal(result.skipped, 'not_charging');
-  assert.equal(env.props.START_WATCH_EPISODE, undefined);
-  assert.equal(env.props.START_WATCH_ATTEMPTED, undefined);
+  assert.equal(env.props.HEARTBEAT_EPISODE, undefined);
+  assert.equal(env.props.HEARTBEAT_ATTEMPTED, undefined);
 });
 
-test('startWatchTick rejects a text-only VLM match that used no reference photos', () => {
+test('heartbeatTick rejects a text-only VLM match that used no reference photos', () => {
   // Header-only CarPhotos: no references are attached, so the VLM call is text-only.
   const { env, calls } = tickEnv({
     photos: [['carId', 'fileId', 'lighting', 'active', 'createdAt', 'view']],
   });
-  const result = plain(env.call('startWatchTick', Date.parse('2026-12-05T01:31:30.000Z')));
+  const result = plain(env.call('heartbeatTick', Date.parse('2026-12-05T01:31:30.000Z')));
   assert.equal(calls().vlmCalls, 1);
   assert.equal(calls().visionCalls, 0);
   assert.notEqual(result.claimed, true);
@@ -333,13 +351,13 @@ test('startWatchTick rejects a text-only VLM match that used no reference photos
   assert.equal(plain(env.call('readNotifications_')).length, 0);
 });
 
-test('startWatchTick rejects a VLM match blocked by the feedback policy gate', () => {
+test('heartbeatTick rejects a VLM match blocked by the feedback policy gate', () => {
   const feedback = [['id', 'recordId', 'startAt', 'engine', 'suggestedCar', 'chosenCar', 'confidence', 'plate', 'snapshotId', 'lighting', 'actor', 'createdAt']];
   for (let i = 0; i < 5; i += 1) {
     feedback.push([`f-${i}`, `r-${i}`, '', 'vlm', 'vigo', 'guest', '0.99', '', '', 'day', 'owner', '']);
   }
   const { env, calls } = tickEnv({ feedback });
-  const result = plain(env.call('startWatchTick', Date.parse('2026-12-05T01:31:30.000Z')));
+  const result = plain(env.call('heartbeatTick', Date.parse('2026-12-05T01:31:30.000Z')));
   assert.equal(calls().vlmCalls, 1);
   assert.equal(calls().visionCalls, 0);
   assert.notEqual(result.claimed, true);
@@ -348,13 +366,13 @@ test('startWatchTick rejects a VLM match blocked by the feedback policy gate', (
   assert.equal(plain(env.call('readNotifications_')).length, 0);
 });
 
-test('startWatchTick does nothing and calls no provider when vision.engine is off', () => {
+test('heartbeatTick does nothing and calls no provider when vision.engine is off', () => {
   const { env, calls } = tickEnv({ engine: 'off' });
-  const result = plain(env.call('startWatchTick', Date.parse('2026-12-05T01:31:30.000Z')));
+  const result = plain(env.call('heartbeatTick', Date.parse('2026-12-05T01:31:30.000Z')));
   assert.equal(result.skipped, 'vision_off');
   assert.equal(calls().vlmCalls, 0);
   assert.equal(calls().visionCalls, 0);
-  assert.equal(env.props.START_WATCH_ATTEMPTED, 'true');
+  assert.equal(env.props.HEARTBEAT_ATTEMPTED, 'true');
   assert.equal(plain(env.call('readLog_')).length, 0);
   assert.equal(plain(env.call('readNotifications_')).length, 0);
 });

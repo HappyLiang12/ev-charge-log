@@ -8,7 +8,7 @@ This repo is a static frontend plus a Google Apps Script backend, Google Sheet s
 
 ## Source of truth
 
-- Architecture, setup, API, billing, CCTV, start watch, notification outbox, and known limits: `README.md`.
+- Architecture, setup, API, billing, CCTV, heartbeat, notification outbox, and known limits: `README.md`.
 - Design decisions and historical plans: `docs/superpowers/specs/`, `docs/superpowers/plans/`.
 - Current runtime data: the live Apps Script API and the Sheet. Treat both as shared production data.
 
@@ -57,13 +57,13 @@ Useful invariants:
 - Latest snapshot age, `snapshotCoverage`, and live charger status are plausible for the current time.
 - Bill allocation uses only assigned records inside the bill period, and bills stay unpublished when the period has unassigned sessions.
 
-### Start watch and notification outbox
+### Heartbeat and notification outbox
 
-`startWatchTick` is internal Apps Script. It has no public endpoint and no HMAC surface; never expose it or call it from the frontend. Verify it through an editor run, the execution log, and the Sheet.
+`heartbeatTick` is internal Apps Script. It has no public endpoint and no HMAC surface; never expose it or call it from the frontend. Verify it through an editor run, the execution log, and the Sheet.
 
-- `START_WATCH_PLAN` is a Script Property holding JSON with `highHours`, `highMinutes`, and `lowMinutes`. Confirm those keys exist and the hours are plausible for Asia/Hong_Kong. Never print the whole property bag or any secret.
-- `START_WATCH_LAST_CHECK_AT`, `START_WATCH_EPISODE`, and `START_WATCH_ATTEMPTED` are episode state. A manual `startWatchTick` run consumes the one attempt for the current episode; do not use a manual run to retry a failed identification in the same episode.
-- When an active episode transitions to idle, `startWatchTick` runs one full sync immediately to enqueue the end notification; the 30-minute `scheduledSync` remains the fallback. A failed end sync is logged and must not make the trigger throw.
+- `HEARTBEAT_PLAN` is a Script Property holding JSON with `highHours`, `highMinutes`, and `lowMinutes`. Confirm those keys exist and the hours are plausible for Asia/Hong_Kong. Never print the whole property bag or any secret.
+- `HEARTBEAT_LAST_CHECK_AT`, `HEARTBEAT_EPISODE`, and `HEARTBEAT_ATTEMPTED` are episode state. A manual `heartbeatTick` run consumes the one attempt for the current episode; do not use a manual run to retry a failed identification in the same episode.
+- When an active episode transitions to idle, `heartbeatTick` runs one full sync immediately to enqueue the end notification; the 30-minute `scheduledSync` remains the fallback. A failed end sync is logged and must not make the trigger throw.
 - `outbox` returns only `status=pending` rows and the `waBot.enabled` flag. `ackNotification` accepts `sent` or `failed`; a failed ack keeps the row `pending` until `attempts` reaches 3, then marks it `failed`.
 - Both actions are HMAC-SHA256 signed with `RELAY_HMAC_SECRET` and reject a missing/invalid signature or a timestamp outside ±10 minutes. They are Pi-only, not family APIs.
 - Notification invariants: `eventKey` is unique; a `start` row exists only after a `source=live` claim; an `end` row exists only when the same record already has a `start` row; a failed identification writes neither a claim nor a row; a session claimed or assigned after completion writes no `end` row.
@@ -93,9 +93,9 @@ If the UI could not be exercised, say so explicitly. Do not claim a visual check
 These mutate shared state and require explicit user approval before running:
 
 - Apps Script deployment or version changes.
-- `installStartWatch`, `removeStartWatch`, and any manual `startWatchTick` run (trigger changes and episode state).
+- `installHeartbeat`, `removeHeartbeat`, and any manual `heartbeatTick` run (trigger changes and episode state).
 - `sync`, `claim`, `liveClaim`, `assign`, `reassign`, `delete`, `ignore`, bill save, bill publish, `archiveOldUnassignedSessions`.
-- `ackNotification`, and any direct `Notifications`, `Config` (`waBot.enabled`), or start-watch Script Property write.
+- `ackNotification`, and any direct `Notifications`, `Config` (`waBot.enabled`), or heartbeat Script Property write.
 - Any direct Sheet, Drive, or Script Property write.
 - Pushing, merging, force-pushing, or changing shared CI/CD configuration.
 
@@ -131,15 +131,15 @@ If any post-deploy path was not exercised, mark it NOT RUN with the reason.
 
 Do not deploy or install triggers without explicit owner approval. The Phase 1 procedure is:
 
-1. Verify the live Apps Script file list includes `StartWatch.gs`, `Vision.gs`, `Rates.gs`, `Code.gs`, `Logic.gs`, `SheetRepo.gs`, and `Tesla.gs`.
+1. Verify the live Apps Script file list includes `Heartbeat.gs`, `Vision.gs`, `Rates.gs`, `Code.gs`, `Logic.gs`, `SheetRepo.gs`, and `Tesla.gs`.
 2. Deploy a new version on the active deployment and keep the URL.
-3. Run `installStartWatch()` once from the editor and confirm `START_WATCH_PLAN` has `highHours`, `highMinutes`, and `lowMinutes`.
+3. Run `installHeartbeat()` once from the editor and confirm `HEARTBEAT_PLAN` has `highHours`, `highMinutes`, and `lowMinutes`.
 4. Deploy the frontend.
 
 Live verification (record actual results, not expectations):
 
 - The family page has no start button, and the QR encodes only `?car=<id>`.
-- While charging, one `startWatchTick` creates one live claim and one `start` Notifications row; a second tick in the same episode creates no duplicate.
+- While charging, one `heartbeatTick` creates one live claim and one `start` Notifications row; a second tick in the same episode creates no duplicate.
 - `outbox` with a valid signature returns the pending row; an invalid signature is rejected.
 - Completing and syncing the session creates one `end` row with kWh and cost.
 - A failed identification creates no claim and no notification.
@@ -198,8 +198,8 @@ Verification after adding a reference:
 - `?latest=1` must not return `driveUrl` or `driveFileId`; family clients receive only id, capture time, dimensions, and crop.
 - Family and owner payloads must not include `Notifications` rows; `outbox`/`ackNotification` are signed Pi interfaces, not family APIs.
 - `waBot.enabled` defaults to `false` and has no effect in Phase 1: there is no sender, so outbox rows stay `pending` by design.
-- `startWatchTick` makes one identification attempt per charging episode. Running it by hand sets `START_WATCH_ATTEMPTED`, so it cannot be used to retry a failure in the same episode.
-- `startWatchTick` never runs plate OCR; only a reference-photo VLM match can auto-claim. `vision.engine=off` disables both start-watch and sync identification.
+- `heartbeatTick` makes one identification attempt per charging episode. Running it by hand sets `HEARTBEAT_ATTEMPTED`, so it cannot be used to retry a failure in the same episode.
+- `heartbeatTick` never runs plate OCR; only a reference-photo VLM match can auto-claim. `vision.engine=off` disables both heartbeat and sync identification.
 - The Sheet is link-shared by owner choice; it contains plates, feedback, and private evidence links.
 - Saving Apps Script code does not deploy a new version.
 - The live Apps Script project can drift from the repo. A missing `Vision.gs` or an inline copy of its functions in `Code.gs` does not fail deployment; it fails at runtime when `liveClaim` or `identify` runs.

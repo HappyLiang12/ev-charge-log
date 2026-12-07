@@ -300,7 +300,7 @@ function chargerLiveStatus_() {
     {},
   );
   var status = normalizeChargerLive_(payload);
-  if (cache) cache.put('chargerLiveStatus', JSON.stringify(status), 240);
+  if (cache) cache.put('chargerLiveStatus', JSON.stringify(status), 600);
   return status;
 }
 
