@@ -461,7 +461,7 @@ function resolveRecordSnapshot_(record, snapshots) {
       if (rows[i].id === evidenceId) return rows[i];
     }
   }
-  var target = Date.parse(record.teslaStartAt || record.startAt);
+  var target = Date.parse(effectiveStartIso_(record));
   if (isNaN(target)) return null;
   var windowMs = configInt_(readConfigMap_().values, 'snapshot.windowMinutes', 10) * 60 * 1000;
   var best = null;
@@ -621,7 +621,7 @@ function deleteAction_(data) {
     throw new Error('Record does not belong to this car');
   }
   if (target.teslaKey) {
-    var startAt = target.teslaStartAt || target.startAt;
+    var startAt = effectiveStartIso_(target);
     var released = updateLog_(target.id, {
       car: 'unassigned',
       startAt: startAt,
@@ -855,14 +855,14 @@ function recordFeedbackRow_(target, chosenCar, actor) {
   appendFeedback_({
     id: 'fb-' + target.id + '-' + Date.now(),
     recordId: target.id,
-    startAt: target.teslaStartAt || target.startAt,
+    startAt: effectiveStartIso_(target),
     engine: target.suggestionEngine || (target.suggestedCar ? '' : 'manual'),
     suggestedCar: target.suggestedCar || '',
     chosenCar: chosenCar,
     confidence: target.suggestionConfidence,
     plate: target.suggestionPlate || '',
     snapshotId: target.suggestionSnapshotId || '',
-    lighting: lightingFor_(target.teslaStartAt || target.startAt),
+    lighting: lightingFor_(effectiveStartIso_(target)),
     actor: actor || '',
     createdAt: new Date().toISOString(),
   });
@@ -914,7 +914,7 @@ function assignUnassigned_(target, car, records, actor) {
 function splitRecordForCar_(record, car, rates) {
   if (!record || record.kWh === null || record.kWh === undefined) return null;
   if (!record.durationSec || !isFinite(Number(record.durationSec))) return null;
-  var at = record.teslaStartAt || record.startAt;
+  var at = effectiveStartIso_(record);
   if (!validIso_(at)) return null;
   var rate = selectRateRow_(hkMonth_(at), rates);
   return splitPeakKwh_(
@@ -968,7 +968,7 @@ function reassignAction_(data) {
   // The UI blocks this, but a direct call must not append a duplicate
   // correction that would inflate the precision buckets.
   if (record.car === car.id) throw new Error('Record already belongs to this car');
-  var at = record.teslaStartAt || record.startAt;
+  var at = effectiveStartIso_(record);
   var rate = selectRateRow_(hkMonth_(at), readRates_());
   var split = record.kWh !== null && record.durationSec
     ? splitPeakKwh_(
@@ -1141,13 +1141,13 @@ function recalibratePeakFactors_() {
       var record = records[r];
       if (record.kWh === null || record.kWh === undefined) continue;
       if (!record.durationSec || !isFinite(Number(record.durationSec))) continue;
-      var at = Date.parse(record.teslaStartAt || record.startAt);
+      var at = Date.parse(effectiveStartIso_(record));
       if (!isFinite(at) || at < startMs || at >= cutoffMs) continue;
       totalKWh += record.kWh;
       if (!record.car || record.car === 'unassigned' || !knownCars[record.car]) continue;
-      var rate = selectRateRow_(hkMonth_(record.teslaStartAt || record.startAt), rates);
+      var rate = selectRateRow_(hkMonth_(effectiveStartIso_(record)), rates);
       var split = splitPeakKwh_(
-        record.teslaStartAt || record.startAt,
+        effectiveStartIso_(record),
         record.durationSec,
         record.kWh,
         rate ? rate.peakStart : DEFAULT_PEAK_START_,
@@ -1223,7 +1223,7 @@ function recomputeCarSplits_(carIds, rates) {
     if (!wanted[record.car]) continue;
     if (record.kWh === null || record.kWh === undefined) continue;
     if (!record.durationSec || !isFinite(Number(record.durationSec))) continue;
-    var at = record.teslaStartAt || record.startAt;
+    var at = effectiveStartIso_(record);
     if (!validIso_(at)) continue;
     var rate = selectRateRow_(hkMonth_(at), rates);
     var split = splitPeakKwh_(

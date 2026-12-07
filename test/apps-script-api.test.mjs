@@ -368,6 +368,50 @@ test('sync fills a live claim whose time falls inside the session', () => {
   assert.equal(records[0].kWh, 10);
 });
 
+test('sync uses a late live claim as the effective start for a plug-in session', () => {
+  const sessionStart = '2026-12-06T09:31:33.000Z';
+  const sessionEnd = '2026-12-06T15:13:59.000Z';
+  const claimAt = '2026-12-06T15:03:01.000Z';
+  const claimParts = hkParts(claimAt);
+  const notificationHeader = [
+    'id', 'eventKey', 'type', 'recordId', 'car', 'carName', 'startAt', 'endAt',
+    'kWh', 'cost', 'status', 'attempts', 'lastError', 'createdAt', 'sentAt',
+  ];
+  const env = setup({
+    sheets: {
+      Log: [LOG_HEADER, ['live-1', claimAt, claimParts.date, claimParts.time, 'vigo', '', '', '', '', '', '', '', 'live']],
+      Cars: [CARS_HEADER, ['vigo', 'Vigo', 'TRUE', 'x', 1, '']],
+      Rates: [RATES_HEADER, rateRowFor(claimAt)],
+      Snapshots: [SNAPSHOTS_HEADER],
+      Notifications: [
+        notificationHeader,
+        ['n-start', 'live-1:start', 'start', 'live-1', 'vigo', 'Vigo', claimAt, '', '', '', 'sent', 1, '', claimAt, claimAt],
+      ],
+    },
+  });
+  const result = plain(env.call('syncApply_', [{
+    startAt: sessionStart,
+    endAt: sessionEnd,
+    kWh: 39.658,
+    durationSec: 20546,
+    teslaKey: 'k-vigo',
+  }], new Date().toISOString()));
+  assert.equal(result.matched, 1);
+  const record = plain(env.call('readLog_'))[0];
+  assert.equal(record.startAt, claimAt);
+  assert.equal(record.date, claimParts.date);
+  assert.equal(record.time, claimParts.time);
+  assert.equal(record.teslaStartAt, sessionStart);
+  assert.equal(record.teslaEndAt, '2026-12-06T20:45:27.000Z');
+  assert.equal(record.peakKWh, 0);
+  assert.equal(record.offPeakKWh, 39.658);
+  const split = plain(env.call('splitRecordForCar_', record, { id: 'vigo', peakFactor: 1 }, env.call('readRates_')));
+  assert.equal(split.peakKWh, 0);
+  assert.equal(split.offPeakKWh, 39.658);
+  const end = plain(env.call('readNotifications_')).find((row) => row.eventKey === 'live-1:end');
+  assert.equal(end.endAt, record.teslaEndAt);
+});
+
 test('latestImage returns the latest snapshot bytes', () => {
   const env = setup({ sheets: {
     Snapshots: [['id', 'capturedAt', 'driveFileId'], ['snap-1', new Date().toISOString(), 'file-1']],
