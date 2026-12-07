@@ -1083,6 +1083,7 @@ test('owner UI: newest bill is the default summary and publishing is blocked by 
     assert.equal(month.value, 'bill:2026-10-03:2026-11-04');
     assert.match(month.selectedOptions[0].textContent, /帳單：2026 年 10 月 3 日 – 11 月 4 日/);
     assert.ok(![...month.options].some((option) => option.value === 'all'));
+    assert.ok([...month.options].some((option) => option.value === '2026-10' && option.textContent === '2026 年 10 月'));
     await waitFor(() => ui.document.querySelectorAll('#ownerBills .bill-card').length === 1);
     const publishButton = ui.document.querySelector('#ownerBills .bill-publish button');
     assert.equal(publishButton.textContent, '發布分攤');
@@ -1156,6 +1157,7 @@ test('family UI: published bill period drives the summary and shows the payable 
     assert.equal(month.value, 'bill:2026-10-03:2026-11-04');
     assert.match(month.selectedOptions[0].textContent, /帳單：2026 年 10 月 3 日 – 11 月 4 日/);
     assert.ok(![...month.options].some((option) => option.value === 'all'));
+    assert.ok([...month.options].some((option) => option.value === '2026-10' && option.textContent === '2026 年 10 月'));
     assert.equal(ui.document.getElementById('familyKwh').textContent, '200.0');
     assert.equal(ui.document.getElementById('familyCount').textContent, '1');
     assert.equal(ui.document.getElementById('familyCost').textContent, '$367.40');
