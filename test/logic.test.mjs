@@ -29,6 +29,7 @@ import {
   monthsWithRecords,
   defaultMonth,
   defaultPeriodValue,
+  periodOptionValues,
   carIconPath,
   filterByMonth,
   recentRecords,
@@ -473,6 +474,18 @@ test('period default prefers the latest month over a bill, unless the user chose
     }),
     '2026-12',
   );
+});
+
+test('periodOptionValues keeps the latest month first and bill periods immediately after it', () => {
+  assert.deepEqual(
+    periodOptionValues({
+      billOptions: ['bill:2026-10-03:2026-11-04'],
+      monthOptions: ['2026-12', '2026-11', '2026-10'],
+    }),
+    ['2026-12', 'bill:2026-10-03:2026-11-04', '2026-11', '2026-10'],
+  );
+  assert.deepEqual(periodOptionValues({ monthOptions: ['2026-12'] }), ['2026-12']);
+  assert.deepEqual(periodOptionValues({ billOptions: ['bill:2026-10-03:2026-11-04'] }), ['bill:2026-10-03:2026-11-04']);
 });
 
 test('carIconPath maps the three family cars and leaves unknown cars unstyled', () => {

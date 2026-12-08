@@ -353,6 +353,15 @@ export function defaultPeriodValue({
   return monthOptions[0] || billOptions[0] || '';
 }
 
+export function periodOptionValues({ billOptions = [], monthOptions = [] } = {}) {
+  const [latestMonth, ...olderMonths] = monthOptions;
+  return [
+    ...(latestMonth ? [latestMonth] : []),
+    ...billOptions,
+    ...olderMonths,
+  ];
+}
+
 export function filterByMonth(records, month) {
   const normalized = normalizeRecords(records);
   if (month === 'all') return normalized;

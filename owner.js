@@ -8,6 +8,7 @@ import {
   monthKey,
   monthsWithRecords,
   defaultPeriodValue,
+  periodOptionValues,
   familyPageUrl,
   summarizeRecords,
   toCsv,
@@ -869,7 +870,10 @@ export function initOwner({ apiUrl }) {
       label: `帳單：${formatBillPeriodLabel(bill.periodStart, bill.periodEnd)}`,
     }));
     const monthOptions = [...new Set([...months, currentMonth])].sort().reverse();
-    const optionValues = [...billOptions.map((option) => option.value), ...monthOptions];
+    const optionValues = periodOptionValues({
+      billOptions: billOptions.map((option) => option.value),
+      monthOptions,
+    });
     const selected = defaultPeriodValue({
       billOptions: billOptions.map((option) => option.value),
       monthOptions,
