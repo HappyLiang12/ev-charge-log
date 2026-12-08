@@ -63,10 +63,10 @@ Useful invariants:
 
 - `HEARTBEAT_PLAN` is a Script Property holding JSON with `highHours`, `highMinutes`, and `lowMinutes`. Confirm those keys exist and the hours are plausible for Asia/Hong_Kong. Never print the whole property bag or any secret.
 - `HEARTBEAT_LAST_CHECK_AT`, `HEARTBEAT_EPISODE`, and `HEARTBEAT_ATTEMPTED` are episode state. A manual `heartbeatTick` run consumes the one attempt for the current episode; do not use a manual run to retry a failed identification in the same episode.
-- When an active episode transitions to idle, `heartbeatTick` runs one full sync immediately to enqueue the end notification; the 30-minute `scheduledSync` remains the fallback. A failed end sync is logged and must not make the trigger throw.
+- When an active episode transitions to idle, `heartbeatTick` reads one forced fresh `charger_live_status` (bypassing the 600-second cache), runs one full sync immediately to enqueue the end notification, and then evaluates the `charge_stopped` provisional; the 30-minute `scheduledSync` remains the fallback. A failed end sync or fresh status read is logged and must not make the trigger throw, and a failed fresh read creates no `charge_stopped` row.
 - `outbox` returns only fresh `status=pending` rows and the `waBot.enabled` flag; pending rows older than 24 hours are marked `skipped` and excluded. `ackNotification` accepts `sent` or `failed`; a failed ack keeps the row `pending` until `attempts` reaches 3, then marks it `failed`.
 - Both actions are HMAC-SHA256 signed with `RELAY_HMAC_SECRET` and reject a missing/invalid signature or a timestamp outside ±10 minutes. They are Pi-only, not family APIs.
-- Notification invariants: `eventKey` is unique; a `start` row exists only after a `source=live` claim; an `end` row exists only when the same record already has a `start` row; a failed identification writes neither a claim nor a row; a session claimed or assigned after completion writes no `end` row; a stale pending row is marked `skipped` and never delivered.
+- Notification invariants: `eventKey` is unique; a `start` row exists only after a `source=live` claim; an `end` row exists only when the same record already has a `start` row; a `charge_stopped` row exists only when exactly one open live claim has an existing `<recordId>:start` row and no `<recordId>:end` row; a `charge_stopped` row is written only from the forced fresh `charger_live_status` read when `wall_connector_state` is 4 or 5, and state 2 (unplugged), state 1, unknown state, or a failed fresh read writes no row; `charge_stopped` uses `eventKey` `<recordId>:stopped` and repeated ticks do not duplicate it; a state 2 unplug produces no WhatsApp provisional; a failed identification writes neither a claim nor a row; a session claimed or assigned after completion writes no `end` row; a stale pending row is marked `skipped` and never delivered.
 - Family and owner payloads never include notification rows.
 - `waBot.enabled` defaults to `false` and has no effect until the sender is deployed; keep it `false` and expect pending rows until the owner approves Phase 2 delivery.
 
@@ -140,8 +140,10 @@ Live verification (record actual results, not expectations):
 
 - The family page has no start button, and the QR encodes only `?car=<id>`.
 - While charging, one `heartbeatTick` creates one live claim and one `start` Notifications row; a second tick in the same episode creates no duplicate.
+- While plugged with charging stopped (`wall_connector_state` 4/5) and one open live claim, one `heartbeatTick` creates one `charge_stopped` Notifications row for exactly one WhatsApp provisional (delivery still requires an enabled sender); a second tick in the same episode creates no duplicate.
+- Unplugging (state 2) creates no `charge_stopped` row and no WhatsApp provisional.
 - `outbox` with a valid signature returns the pending row; an invalid signature is rejected.
-- Completing and syncing the session creates one `end` row with kWh and cost.
+- Completing and syncing the session creates one `end` row with kWh and cost; after a `charge_stopped` provisional this remains one final settlement row, not a second provisional.
 - A failed identification creates no claim and no notification.
 - `vision.engine=off` creates no claim and calls no provider.
 
