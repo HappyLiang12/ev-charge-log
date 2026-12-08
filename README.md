@@ -38,7 +38,7 @@ Both screenshots are real WKWebView captures of the family and owner views at a 
 - Owner period totals, one `待配對` list that combines pending live claims and unassigned charger sessions, rate cards (latest month first; older months collapsed), and copyable family links. Unassigned sessions keep the latest 24 hours open and collapse older months and days. Archived unassigned sessions stay in the Sheet for audit but are excluded from the owner payload and pending list.
 - UI times use 12-hour AM/PM; unassigned rows show both start and end times. CSV keeps 24-hour times.
 - Month and day groups remember their open state after a claim or assign, so several sessions can be handled without reopening the groups.
-- The family view shows the period summary first, published bill shares, unassigned sessions from the last 30 days, recent records, the same rate cards as the owner view, and export. Older unassigned sessions stay owner-only. Archived unassigned sessions are excluded from the family payload. Only published bills are visible. The family period selector defaults to the latest month, like the owner view; every published bill period stays selectable in the same list and drives the bill share when chosen.
+- The family view shows the period summary first, published bill shares, unassigned sessions from the last 30 days, recent records, the same rate cards as the owner view, and export. Older unassigned sessions stay owner-only. Archived unassigned sessions are excluded from the family payload. Only published bills are visible. The family period selector defaults to the latest month, like the owner view; every published bill period stays selectable in the same list, and choosing one filters the period summary and export. The published bill cards themselves are not filtered by that choice: every published bill renders a share card.
 - Owner QR code per car: it encodes the plain family link `?car=<id>` and opens the same page; it does not create or start a record. The owner can download the QR and stick it next to the charger or car.
 - Live charging card whenever the Wall Connector reports charging, even without a live claim: state, power, and the last sample time come from Tesla. The card does not show an estimated kWh/cost; the completed Tesla session provides the numbers. While charging, the family page makes one `liveClaim` fallback attempt on load; `heartbeatTick` owns start notifications, so a fallback claim never writes a start row. Status responses are cached for four minutes, so several open views share one Tesla call per window. When the charger reports a plugged-in stop (`state` 4/5), the card badge reads `已停止`; when a live claim or manual start row exists, the hint reads `充電已停止（仍插槍）· 等待最終結算。`. After unplugging (`state` 2) the same condition shows `已拔槍 · 等待最終結算。`. These hints are display-only and write no notification.
 - CSV export for family and owner, with UTF-8 BOM, CRLF, and RFC 4180 escaping.
@@ -151,7 +151,7 @@ No sender is deployed. `waBot.enabled` defaults to `false`, is read only by `out
 
 ### Notification message format
 
-Start, stopped, and end messages use Asia/Hong_Kong 24-hour `HH:mm`:
+Start and end messages use Asia/Hong_Kong 24-hour `HH:mm`; the stopped message deliberately carries no timestamp:
 
 ```text
 🚗 Vigo 開始充電 (09:35)
@@ -163,7 +163,7 @@ Start, stopped, and end messages use Asia/Hong_Kong 24-hour `HH:mm`:
 1.2 kWh — HK$1.23
 ```
 
-The start message carries the claim time. The stopped message is provisional and deliberately shows no kWh or cost. The end message is the final settlement; it is the only one with energy and money.
+The start message carries the claim time. The stopped message is provisional and deliberately shows no kWh or cost. The end message is the final settlement; within the start/stopped/end set it is the only one with energy and money. The separate bill message lists per-car kWh and amounts for a bill period.
 
 ### Retention and cleanup
 
