@@ -1289,12 +1289,10 @@ test('family and owner show a still-plugged stopped hint for state 4', { timeout
 });
 
 test('owner and family default to the latest month when a bill exists', { timeout: 20000 }, async () => {
-  const sheets = defaultSheets({ records: [{
-    id: 'r-1', car: 'model3', startAt: '2026-12-01T05:00:00.000Z',
-    kWh: 12, durationSec: 3600, teslaStartAt: '2026-12-01T05:00:00.000Z',
-    teslaEndAt: '2026-12-01T06:00:00.000Z', peakKWh: 0, offPeakKWh: 12,
-    teslaKey: 'din:r-1', source: 'tesla',
-  }] });
+  const sheets = defaultSheets({ records: [
+    assignedRecord('r-1', '2026-12-01T05:00:00.000Z'),
+    assignedRecord('r-2', '2026-10-20T05:00:00.000Z'),
+  ] });
   sheets.Bills = [BILLS_HEADER, [
     '2026-10-03', '2026-11-04', '2026-11-04T14:59:00.000Z',
     886, 77, 809, 0, 0, 0, 1280, 'bill.pdf',
@@ -1306,10 +1304,20 @@ test('owner and family default to the latest month when a bill exists', { timeou
   const family = await loadUi({ apiUrl: harness.apiUrl, query: '?car=model3' });
   try {
     await waitFor(() => owner.document.getElementById('ownerStatus').textContent === '已連接', 12000);
-    assert.equal(owner.document.getElementById('ownerMonth').value, currentMonth);
+    const ownerMonth = owner.document.getElementById('ownerMonth');
+    assert.equal(ownerMonth.value, currentMonth);
+    assert.deepEqual(
+      [...ownerMonth.options].map((option) => option.value).slice(0, 2),
+      [currentMonth, 'bill:2026-10-03:2026-11-04'],
+    );
 
     await waitFor(() => family.document.getElementById('familyStatus').textContent === '已連接', 12000);
-    assert.equal(family.document.getElementById('monthSelect').value, currentMonth);
+    const familyMonth = family.document.getElementById('monthSelect');
+    assert.equal(familyMonth.value, currentMonth);
+    assert.deepEqual(
+      [...familyMonth.options].map((option) => option.value).slice(0, 2),
+      [currentMonth, 'bill:2026-10-03:2026-11-04'],
+    );
   } finally {
     owner.close();
     family.close();

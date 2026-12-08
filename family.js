@@ -11,6 +11,7 @@ import {
   mergeRecords,
   monthsWithRecords,
   defaultPeriodValue,
+  periodOptionValues,
   carIconPath,
   recentRecords,
   billPeriodValue,
@@ -396,7 +397,7 @@ export function initFamily({ apiUrl, carId }) {
     const months = monthsWithRecords(records);
     const monthOptions = [...new Set([...months, currentMonth])].sort().reverse();
     const billOptions = bills.map((bill) => billPeriodValue(bill));
-    const options = [...billOptions, ...monthOptions];
+    const options = periodOptionValues({ billOptions, monthOptions });
     const selected = defaultPeriodValue({
       billOptions,
       monthOptions,
