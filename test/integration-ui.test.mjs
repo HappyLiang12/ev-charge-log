@@ -1042,7 +1042,7 @@ test('owner UI: saving a bill learns per-car peak factors', { timeout: 25000 }, 
   }
 });
 
-test('owner UI: newest bill is the default summary and publishing is blocked by unassigned sessions', { timeout: 30000 }, async () => {
+test('owner UI: newest bill can be selected and publishing is blocked by unassigned sessions', { timeout: 30000 }, async () => {
   const records = [
     {
       id: 'ix3-oct', car: 'ix3', startAt: '2026-10-10T10:00:00.000Z', kWh: 600,
@@ -1080,6 +1080,9 @@ test('owner UI: newest bill is the default summary and publishing is blocked by 
   try {
     await waitFor(() => ui.document.getElementById('ownerStatus').textContent === '已連接');
     const month = ui.document.getElementById('ownerMonth');
+    assert.equal(month.value, monthKey(new Date().toISOString()));
+    month.value = 'bill:2026-10-03:2026-11-04';
+    month.dispatchEvent(new ui.window.Event('change', { bubbles: true }));
     assert.equal(month.value, 'bill:2026-10-03:2026-11-04');
     assert.match(month.selectedOptions[0].textContent, /帳單：2026 年 10 月 3 日 – 11 月 4 日/);
     assert.ok(![...month.options].some((option) => option.value === 'all'));
@@ -1154,6 +1157,9 @@ test('family UI: published bill period drives the summary and shows the payable 
     await waitFor(() => ui.document.getElementById('familyStatus').textContent === '已連接');
     await waitFor(() => !ui.document.getElementById('familyBillsPanel').hidden);
     const month = ui.document.getElementById('monthSelect');
+    assert.equal(month.value, monthKey(new Date().toISOString()));
+    month.value = 'bill:2026-10-03:2026-11-04';
+    month.dispatchEvent(new ui.window.Event('change', { bubbles: true }));
     assert.equal(month.value, 'bill:2026-10-03:2026-11-04');
     assert.match(month.selectedOptions[0].textContent, /帳單：2026 年 10 月 3 日 – 11 月 4 日/);
     assert.ok(![...month.options].some((option) => option.value === 'all'));
@@ -1202,6 +1208,70 @@ test('family UI: photos are only requested for records inside snapshot coverage'
     assert.equal(harness.counts.recordImage, 1);
   } finally {
     ui.close();
+    await harness.close();
+  }
+});
+
+const liveClaim = {
+  id: 'live-1',
+  car: 'model3',
+  startAt: '2026-12-08T13:20:44.000Z',
+  kWh: null,
+  durationSec: null,
+  teslaStartAt: '',
+  teslaEndAt: '',
+  peakKWh: null,
+  offPeakKWh: null,
+  teslaKey: '',
+  source: 'live',
+};
+
+test('family and owner show a still-plugged stopped hint for state 4', { timeout: 20000 }, async () => {
+  const harness = await createHarness({
+    sheets: defaultSheets({ records: [liveClaim] }),
+    livePowerW: 0,
+    liveState: 4,
+  });
+  const family = await loadUi({ apiUrl: harness.apiUrl, query: '?car=model3' });
+  const owner = await loadUi({ apiUrl: harness.apiUrl, query: '?owner=1' });
+  try {
+    await waitFor(() => family.document.getElementById('familyStatus').textContent === '已連接', 12000);
+    await waitFor(() => /充電已停止（仍插槍）/.test(family.document.getElementById('familyLiveHint').textContent), 12000);
+
+    await waitFor(() => owner.document.getElementById('ownerStatus').textContent === '已連接', 12000);
+    await waitFor(() => /充電已停止（仍插槍）/.test(owner.document.getElementById('ownerLiveHint').textContent), 12000);
+  } finally {
+    family.close();
+    owner.close();
+    await harness.close();
+  }
+});
+
+test('owner and family default to the latest month when a bill exists', { timeout: 20000 }, async () => {
+  const sheets = defaultSheets({ records: [{
+    id: 'r-1', car: 'model3', startAt: '2026-12-01T05:00:00.000Z',
+    kWh: 12, durationSec: 3600, teslaStartAt: '2026-12-01T05:00:00.000Z',
+    teslaEndAt: '2026-12-01T06:00:00.000Z', peakKWh: 0, offPeakKWh: 12,
+    teslaKey: 'din:r-1', source: 'tesla',
+  }] });
+  sheets.Bills = [BILLS_HEADER, [
+    '2026-10-03', '2026-11-04', '2026-11-04T14:59:00.000Z',
+    886, 77, 809, 0, 0, 0, 1280, 'bill.pdf',
+    '2026-12-07T13:02:31.987Z', '2026-12-07T13:02:31.987Z',
+  ]];
+  const currentMonth = monthKey(new Date().toISOString());
+  const harness = await createHarness({ sheets });
+  const owner = await loadUi({ apiUrl: harness.apiUrl, query: '?owner=1' });
+  const family = await loadUi({ apiUrl: harness.apiUrl, query: '?car=model3' });
+  try {
+    await waitFor(() => owner.document.getElementById('ownerStatus').textContent === '已連接', 12000);
+    assert.equal(owner.document.getElementById('ownerMonth').value, currentMonth);
+
+    await waitFor(() => family.document.getElementById('familyStatus').textContent === '已連接', 12000);
+    assert.equal(family.document.getElementById('monthSelect').value, currentMonth);
+  } finally {
+    owner.close();
+    family.close();
     await harness.close();
   }
 });

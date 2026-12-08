@@ -331,6 +331,17 @@ export function defaultMonth(records, now = new Date()) {
   return months[0] || current;
 }
 
+export function defaultPeriodValue({
+  billOptions = [],
+  monthOptions = [],
+  monthTouched = false,
+  selectedMonth = '',
+} = {}) {
+  const all = [...billOptions, ...monthOptions];
+  if (monthTouched && all.includes(selectedMonth)) return selectedMonth;
+  return monthOptions[0] || billOptions[0] || '';
+}
+
 export function filterByMonth(records, month) {
   const normalized = normalizeRecords(records);
   if (month === 'all') return normalized;
