@@ -252,6 +252,46 @@ function enqueueEndNotification_(record) {
   });
 }
 
+function openLiveClaimWithStart_() {
+  var startKeys = {};
+  var notifications = readNotifications_();
+  for (var i = 0; i < notifications.length; i += 1) {
+    if (notifications[i].type === 'start' && notifications[i].eventKey) {
+      startKeys[notifications[i].eventKey] = true;
+    }
+  }
+  var records = readLog_();
+  var candidates = [];
+  for (var j = 0; j < records.length; j += 1) {
+    var record = records[j];
+    if (record.source !== 'live' || !record.car || record.car === 'unassigned') continue;
+    if (record.kWh !== null && record.kWh !== undefined) continue;
+    if (record.teslaKey) continue;
+    if (!startKeys[record.id + ':start']) continue;
+    candidates.push(record);
+  }
+  return candidates.length === 1 ? candidates[0] : null;
+}
+
+function enqueueChargeStoppedNotification_(record, observedAt) {
+  if (!record || !record.id) return null;
+  if (findNotificationByEventKey_(record.id + ':end')) return null;
+  if (!findNotificationByEventKey_(record.id + ':start')) return null;
+  var existing = findNotificationByEventKey_(record.id + ':stopped');
+  if (existing) return existing;
+  var car = findCar_(record.car);
+  return appendNotification_({
+    eventKey: record.id + ':stopped',
+    type: 'charge_stopped',
+    recordId: record.id,
+    car: record.car,
+    carName: (car && car.name) || record.car,
+    startAt: effectiveStartIso_(record),
+    endAt: observedAt || '',
+    status: 'pending',
+  });
+}
+
 // The time-driven trigger passes an event object, not a number. Any non-number
 // argument falls back to the current time so the event object never reaches
 // `new Date(...)` (which would throw "Invalid time value" on every tick).
