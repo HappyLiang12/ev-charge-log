@@ -1,20 +1,27 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { formatStart, formatEnd, formatBill } from '../src/messages.mjs';
+import { formatStart, formatEnd, formatBill, formatChargeStopped } from '../src/messages.mjs';
 
 test('formatStart uses ASCII punctuation and HKT 24-hour time', () => {
   assert.equal(formatStart({ carName: 'Vigo', startAt: '2026-12-05T02:31:39.555Z' }), '🚗 Vigo 開始充電 (10:31)');
   assert.equal(formatStart({ carName: 'Vigo', startAt: '2026-12-05T14:31:39.555Z' }), '🚗 Vigo 開始充電 (22:31)');
 });
 
-test('formatEnd uses ASCII punctuation, one decimal kWh, two decimal cost, and HKT time', () => {
+test('formatChargeStopped uses neutral stopped wording', () => {
+  assert.equal(
+    formatChargeStopped({ carName: 'iX3' }),
+    '⚡ iX3 充電已停止\n仍插住槍 · 結算中，最終 kWh / 費用稍後補上',
+  );
+});
+
+test('formatEnd uses the settlement copy with one decimal kWh, two decimal cost, and HKT time', () => {
   assert.equal(
     formatEnd({ carName: 'Vigo', endAt: '2026-12-05T07:59:00.000Z', kWh: 25.288, cost: 35.875 }),
-    '✅ Vigo 完成充電 (15:59): 25.3 kWh, HK$35.88',
+    '✅ Vigo 結算完成（15:59 完成）\n25.3 kWh — HK$35.88',
   );
   assert.equal(
     formatEnd({ carName: 'Vigo', kWh: 25.288, cost: 35.875 }),
-    '✅ Vigo 完成充電: 25.3 kWh, HK$35.88',
+    '✅ Vigo 結算完成\n25.3 kWh — HK$35.88',
   );
 });
 

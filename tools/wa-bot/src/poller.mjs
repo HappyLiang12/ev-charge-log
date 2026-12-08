@@ -3,6 +3,7 @@ import {
   formatStart as defaultFormatStart,
   formatEnd as defaultFormatEnd,
   formatBill as defaultFormatBill,
+  formatChargeStopped as defaultFormatChargeStopped,
 } from './messages.mjs';
 
 export function createPoller({
@@ -13,6 +14,7 @@ export function createPoller({
   formatStart = defaultFormatStart,
   formatEnd = defaultFormatEnd,
   formatBill = defaultFormatBill,
+  formatChargeStopped = defaultFormatChargeStopped,
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   now = () => Date.now(),
 }) {
@@ -29,7 +31,12 @@ export function createPoller({
       if ((retryAfter.get(notification.id) || 0) > now()) continue;
       let delivered = false;
       try {
-        const formatters = { start: formatStart, end: formatEnd, bill: formatBill };
+        const formatters = {
+          start: formatStart,
+          end: formatEnd,
+          bill: formatBill,
+          charge_stopped: formatChargeStopped,
+        };
         if (!Object.hasOwn(formatters, notification.type)) {
           throw new Error(`Unknown notification type: ${notification.type}`);
         }
