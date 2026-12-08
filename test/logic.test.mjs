@@ -29,6 +29,7 @@ import {
   monthsWithRecords,
   defaultMonth,
   defaultPeriodValue,
+  carIconPath,
   filterByMonth,
   recentRecords,
   billPeriodValue,
@@ -472,4 +473,14 @@ test('period default prefers the latest month over a bill, unless the user chose
     }),
     '2026-12',
   );
+});
+
+test('carIconPath maps the three family cars and leaves unknown cars unstyled', () => {
+  assert.equal(carIconPath('model3'), 'assets/cars/model3.jpg');
+  assert.equal(carIconPath('ix3'), 'assets/cars/ix3.jpg');
+  assert.equal(carIconPath('vigo'), 'assets/cars/vigo.jpg');
+  assert.equal(carIconPath('MODEL3'), 'assets/cars/model3.jpg');
+  assert.equal(carIconPath('leaf'), '');
+  assert.equal(carIconPath('unassigned'), '');
+  assert.equal(carIconPath(null), '');
 });
