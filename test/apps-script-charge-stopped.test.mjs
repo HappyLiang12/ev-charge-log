@@ -125,3 +125,65 @@ test('openLiveClaimWithStart_ requires exactly one open live claim', () => {
   });
   assert.equal(env.call('openLiveClaimWithStart_'), null);
 });
+
+function heartbeatEnv(status) {
+  const env = setup();
+  env.props.HEARTBEAT_PLAN = JSON.stringify({
+    highHours: [],
+    highMinutes: 1,
+    lowMinutes: 30,
+    updatedAt: new Date().toISOString(),
+  });
+  env.props.HEARTBEAT_LAST_CHECK_AT = new Date(Date.now() - 3600000).toISOString();
+  env.props.HEARTBEAT_EPISODE = new Date(Date.now() - 3600000).toISOString();
+  env.statusCalls = [];
+  env.context.chargerLiveStatus_ = (forceFresh) => {
+    env.statusCalls.push(Boolean(forceFresh));
+    return status;
+  };
+  env.context.syncAction_ = () => ({ skipped: true });
+  return env;
+}
+
+test('heartbeatTick enqueues one charge_stopped notification for state 4', () => {
+  const env = heartbeatEnv({
+    charging: false,
+    powerW: 0,
+    state: '4',
+    available: true,
+    sampledAt: '2026-12-08T14:12:40.753Z',
+  });
+  env.call('heartbeatTick', Date.now());
+  assert.deepEqual(env.statusCalls, [false, true]);
+  const rows = plain(env.call('readNotifications_')).filter(
+    (row) => row.eventKey === 'live-1:stopped',
+  );
+  assert.equal(rows.length, 1);
+});
+
+test('heartbeatTick does not enqueue for state 2', () => {
+  const env = heartbeatEnv({
+    charging: false,
+    powerW: 0,
+    state: '2',
+    available: true,
+    sampledAt: '2026-12-08T14:12:40.753Z',
+  });
+  env.call('heartbeatTick', Date.now());
+  assert.equal(plain(env.call('readNotifications_')).filter(
+    (row) => row.eventKey === 'live-1:stopped',
+  ).length, 0);
+});
+
+test('maybeEnqueueChargeStopped_ treats state 5 like state 4', () => {
+  const env = setup();
+  const created = env.call('maybeEnqueueChargeStopped_', {
+    charging: false,
+    powerW: 0,
+    state: '5',
+    available: true,
+    sampledAt: '2026-12-08T14:12:40.753Z',
+  });
+  assert.equal(created.type, 'charge_stopped');
+  assert.equal(created.eventKey, 'live-1:stopped');
+});

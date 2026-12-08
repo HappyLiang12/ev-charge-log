@@ -288,10 +288,10 @@ function normalizeChargerLive_(payload) {
   };
 }
 
-function chargerLiveStatus_() {
+function chargerLiveStatus_(forceFresh) {
   var cache = typeof CacheService !== 'undefined' ? CacheService.getScriptCache() : null;
   var cached = cache ? cache.get('chargerLiveStatus') : null;
-  if (cached) {
+  if (!forceFresh && cached) {
     try {
       return JSON.parse(cached);
     } catch (error) {
