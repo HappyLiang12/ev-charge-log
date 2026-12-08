@@ -135,6 +135,26 @@ test('poller never sends an unknown notification type as raw text', async () => 
   assert.match(acks[0].error, /Unknown notification type: mystery/);
 });
 
+test('poller dispatches charge_stopped through the registry', async () => {
+  const event = { id: 'n-stopped', type: 'charge_stopped', status: 'pending' };
+  const sent = [];
+  const acks = [];
+  const client = {
+    fetchPending: async () => ({ enabled: true, notifications: [event] }),
+    ack: async (payload) => { acks.push(payload); },
+  };
+  const sock = { sendMessage: async (jid, payload) => { sent.push({ jid, text: payload.text }); } };
+  const poller = createPoller({
+    client,
+    sock,
+    groupJid: '120363000000000000@g.us',
+    formatChargeStopped: (notification) => `stopped:${notification.id}`,
+  });
+  await poller.pollOnce();
+  assert.deepEqual(sent, [{ jid: '120363000000000000@g.us', text: 'stopped:n-stopped' }]);
+  assert.deepEqual(acks, [{ id: 'n-stopped', status: 'sent', error: '' }]);
+});
+
 test('poller rejects prototype-key notification types instead of formatting them', async () => {
   for (const type of ['toString', 'constructor']) {
     const event = { id: `n-${type}`, type, status: 'pending' };
