@@ -150,6 +150,47 @@ test('family UI: recent records are newest first when the API returns ascending'
   }
 });
 
+test('family UI: garage banner shows the car artwork and selected-period meta', { timeout: 20000 }, async () => {
+  const sheets = defaultSheets({
+    records: [assignedRecord('banner-record', '2026-12-05T05:00:00.000Z')],
+  });
+  const harness = await createHarness({ sheets });
+  const ui = await loadUi({ apiUrl: harness.apiUrl, query: '?car=model3' });
+  try {
+    await waitFor(() => ui.document.getElementById('familyStatus').textContent === '已連接', 12000);
+    const banner = ui.document.getElementById('familyCarBanner');
+    assert.ok(banner);
+    assert.equal(ui.document.querySelector('#familyView .topbar'), null);
+    assert.equal(ui.document.getElementById('familyCarName').textContent, 'Model 3');
+    assert.equal(
+      ui.document.getElementById('familyCarImage').getAttribute('src'),
+      'assets/cars/model3.jpg',
+    );
+    assert.equal(ui.document.getElementById('familyCarArt').hidden, false);
+    assert.match(ui.document.getElementById('familyCarMeta').textContent, /2026 年 12 月/);
+    assert.match(ui.document.getElementById('familyCarMeta').textContent, /1 次/);
+  } finally {
+    ui.close();
+    await harness.close();
+  }
+});
+
+test('family UI: a car without artwork keeps the banner without an image', { timeout: 20000 }, async () => {
+  const harness = await createHarness();
+  const ui = await loadUi({ apiUrl: harness.apiUrl, query: '?car=leaf' });
+  try {
+    await waitFor(() => ui.document.getElementById('familyStatus').textContent === '已連接', 12000);
+    const banner = ui.document.getElementById('familyCarBanner');
+    assert.ok(banner.classList.contains('no-art'));
+    assert.equal(ui.document.getElementById('familyCarArt').hidden, true);
+    assert.equal(ui.document.getElementById('familyCarImage').hidden, true);
+    assert.equal(ui.document.getElementById('familyCarName').textContent, 'Leaf');
+  } finally {
+    ui.close();
+    await harness.close();
+  }
+});
+
 test('owner UI: pending count chip and data freshness are visible', { timeout: 20000 }, async () => {
   const now = Date.now();
   const sheets = defaultSheets({

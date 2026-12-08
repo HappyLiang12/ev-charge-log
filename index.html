@@ -27,10 +27,14 @@
   </div>
 
   <div id="familyView" class="app" hidden>
-    <header class="topbar">
-      <div>
-        <h1>EV 充電紀錄</h1>
-        <p class="subtitle"><span id="familyCarName">充電紀錄</span></p>
+    <header id="familyCarBanner" class="garage-banner">
+      <div id="familyCarArt" class="garage-art">
+        <img id="familyCarImage" alt="" />
+      </div>
+      <div class="garage-copy">
+        <span class="eyebrow">家庭充電</span>
+        <h1 id="familyCarName">充電紀錄</h1>
+        <span id="familyCarMeta" class="hero-meta"></span>
       </div>
       <span id="familyStatus" class="chip" data-state="idle">未設定</span>
     </header>

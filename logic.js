@@ -219,6 +219,17 @@ export function normalizeCars(list) {
   return Array.isArray(list) ? list.map(normalizeCar).filter(Boolean) : [];
 }
 
+const CAR_ICON_PATHS = Object.freeze({
+  model3: 'assets/cars/model3.jpg',
+  ix3: 'assets/cars/ix3.jpg',
+  vigo: 'assets/cars/vigo.jpg',
+});
+
+export function carIconPath(carId) {
+  const key = String(carId || '').toLowerCase();
+  return Object.prototype.hasOwnProperty.call(CAR_ICON_PATHS, key) ? CAR_ICON_PATHS[key] : '';
+}
+
 export function normalizeSnapshotCoverage(value) {
   if (!value || typeof value !== 'object') return null;
   const from = typeof value.from === 'string' && !Number.isNaN(Date.parse(value.from)) ? value.from : '';

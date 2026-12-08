@@ -11,6 +11,7 @@ import {
   mergeRecords,
   monthsWithRecords,
   defaultPeriodValue,
+  carIconPath,
   recentRecords,
   billPeriodValue,
   formatBillPeriodLabel,
@@ -99,7 +100,11 @@ export function initFamily({ apiUrl, carId }) {
     errorRetry: byId('familyErrorRetry'),
     updatedAt: byId('familyUpdatedAt'),
     status: byId('familyStatus'),
+    banner: byId('familyCarBanner'),
+    carArt: byId('familyCarArt'),
+    carImage: byId('familyCarImage'),
     carName: byId('familyCarName'),
+    carMeta: byId('familyCarMeta'),
     kwh: byId('familyKwh'),
     cost: byId('familyCost'),
     count: byId('familyCount'),
@@ -358,6 +363,15 @@ export function initFamily({ apiUrl, carId }) {
 
   function render() {
     els.carName.textContent = state.car.name || carId;
+    const icon = carIconPath(state.car.id || carId);
+    els.banner.classList.toggle('no-art', !icon);
+    els.carArt.hidden = !icon;
+    els.carImage.hidden = !icon;
+    if (icon) {
+      if (els.carImage.getAttribute('src') !== icon) els.carImage.src = icon;
+    } else {
+      els.carImage.removeAttribute('src');
+    }
     const status = !apiUrl
       ? '未設定'
       : state.connecting
@@ -401,6 +415,9 @@ export function initFamily({ apiUrl, carId }) {
     const selectedValue = els.monthSelect.value;
     const periodRecords = filterByPeriod(records, selectedValue, bills);
     const summary = summarizeRecords(periodRecords, state.rates, 'all');
+    els.carMeta.textContent = selectedValue
+      ? `${summary.count} 次 · ${selectedValue.startsWith('bill:') ? '帳單期' : periodLabel(selectedValue, bills)}`
+      : '';
     els.kwh.textContent = summary.matched > 0 ? summary.kWh.toFixed(1) : '0';
     els.cost.textContent = summary.cost === null ? '—' : `$${summary.cost.toFixed(2)}`;
     els.count.textContent = String(summary.count);
