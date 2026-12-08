@@ -28,6 +28,7 @@ import {
   groupPendingByMonthDay,
   monthsWithRecords,
   defaultMonth,
+  defaultPeriodValue,
   filterByMonth,
   recentRecords,
   billPeriodValue,
@@ -443,4 +444,32 @@ test('snapshot coverage gates record photo requests', () => {
     snapshotCoverage: coverage,
   });
   assert.deepEqual(parsed.coverage, coverage);
+});
+
+test('period default prefers the latest month over a bill, unless the user chose', () => {
+  assert.equal(
+    defaultPeriodValue({
+      billOptions: ['bill:2026-10-03:2026-11-04'],
+      monthOptions: ['2026-12', '2026-11'],
+    }),
+    '2026-12',
+  );
+  assert.equal(
+    defaultPeriodValue({
+      billOptions: ['bill:2026-10-03:2026-11-04'],
+      monthOptions: ['2026-12', '2026-11'],
+      monthTouched: true,
+      selectedMonth: 'bill:2026-10-03:2026-11-04',
+    }),
+    'bill:2026-10-03:2026-11-04',
+  );
+  assert.equal(
+    defaultPeriodValue({
+      billOptions: ['bill:2026-10-03:2026-11-04'],
+      monthOptions: ['2026-12', '2026-11'],
+      monthTouched: true,
+      selectedMonth: 'missing',
+    }),
+    '2026-12',
+  );
 });

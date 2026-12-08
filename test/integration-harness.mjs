@@ -148,8 +148,14 @@ export function teslaSession(startAt, { energyWh = 12000, durationSec = 3600 } =
   };
 }
 
-export async function createHarness({ sheets, teslaSessions = [], fuel = fuelPage, tariff = tariffPage, livePowerW = 0 } = {}) {
-  const state = { teslaSessions: [...teslaSessions], fuel, tariff, livePowerW };
+export async function createHarness({ sheets, teslaSessions = [], fuel = fuelPage, tariff = tariffPage, livePowerW = 0, liveState } = {}) {
+  const state = {
+    teslaSessions: [...teslaSessions],
+    fuel,
+    tariff,
+    livePowerW,
+    liveState: liveState === undefined ? (livePowerW > 0 ? 1 : 0) : liveState,
+  };
   const env = createAppsScriptEnv({
     sheets: sheets || defaultSheets(),
     props: {
@@ -177,7 +183,7 @@ export async function createHarness({ sheets, teslaSessions = [], fuel = fuelPag
         return response(200, JSON.stringify({
           response: {
             wall_connectors: [{
-              wall_connector_state: state.livePowerW > 0 ? 1 : 0,
+              wall_connector_state: state.liveState,
               wall_connector_power: state.livePowerW,
             }],
           },

@@ -10,7 +10,7 @@ import {
   normalizeRates,
   mergeRecords,
   monthsWithRecords,
-  defaultMonth,
+  defaultPeriodValue,
   recentRecords,
   billPeriodValue,
   formatBillPeriodLabel,
@@ -383,10 +383,12 @@ export function initFamily({ apiUrl, carId }) {
     const monthOptions = [...new Set([...months, currentMonth])].sort().reverse();
     const billOptions = bills.map((bill) => billPeriodValue(bill));
     const options = [...billOptions, ...monthOptions];
-    const fallback = billOptions.length > 0 ? billOptions[0] : defaultMonth(records, new Date());
-    const selected = state.monthTouched && options.includes(state.selectedMonth)
-      ? state.selectedMonth
-      : fallback;
+    const selected = defaultPeriodValue({
+      billOptions,
+      monthOptions,
+      monthTouched: state.monthTouched,
+      selectedMonth: state.selectedMonth,
+    });
     els.monthSelect.replaceChildren();
     for (const value of options) {
       const option = document.createElement('option');
@@ -579,7 +581,15 @@ export function initFamily({ apiUrl, carId }) {
     els.livePanel.hidden = false;
     const charging = live.available && live.charging;
     state.lastLiveCharging = charging;
-    els.liveState.textContent = !live.available ? '狀態不可用' : charging ? '充電中' : '未充電';
+    const stateValue = String(live.state || '');
+    const stopped = !charging && (stateValue === '4' || stateValue === '5');
+    els.liveState.textContent = !live.available
+      ? '狀態不可用'
+      : charging
+        ? '充電中'
+        : stopped
+          ? '已停止'
+          : '未充電';
     els.liveState.dataset.state = !live.available ? 'warn' : charging ? 'charging' : 'idle';
     els.livePower.textContent = live.available && live.powerW > 0 ? `${(live.powerW / 1000).toFixed(1)} kW` : '—';
     els.liveSample.textContent = live.sampledAt ? formatHkTime12(live.sampledAt) : '—';
@@ -592,6 +602,10 @@ export function initFamily({ apiUrl, carId }) {
       } else {
         parts.push('充電樁充電中；完成後會自動配對。');
       }
+    } else if (stopped && claimed) {
+      parts.push('充電已停止（仍插槍）· 等待最終結算。');
+    } else if (stateValue === '2' && claimed) {
+      parts.push('已拔槍 · 等待最終結算。');
     } else parts.push('充電樁而家未充電。');
     els.liveHint.textContent = parts.join(' ');
     if (wasCharging && !charging && live.available) void refreshRecords();
