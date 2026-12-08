@@ -340,7 +340,10 @@ function heartbeatTick(event) {
     }
     var provisional = null;
     try {
-      provisional = maybeEnqueueChargeStopped_(freshStatus || status);
+      // Use the forced read only. The cached `status` may be up to 600s old and
+      // can still report state 4/5 after the cable was removed, which would
+      // produce a wrong "still plugged" message.
+      provisional = maybeEnqueueChargeStopped_(freshStatus);
     } catch (error) {
       cleanupWarn_('charge-stopped enqueue failed: ' + String((error && error.message) || error));
     }

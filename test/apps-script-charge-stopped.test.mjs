@@ -126,7 +126,7 @@ test('openLiveClaimWithStart_ requires exactly one open live claim', () => {
   assert.equal(env.call('openLiveClaimWithStart_'), null);
 });
 
-function heartbeatEnv(status) {
+function heartbeatEnv(status, freshStatus = status) {
   const env = setup();
   env.props.HEARTBEAT_PLAN = JSON.stringify({
     highHours: [],
@@ -139,11 +139,16 @@ function heartbeatEnv(status) {
   env.statusCalls = [];
   env.context.chargerLiveStatus_ = (forceFresh) => {
     env.statusCalls.push(Boolean(forceFresh));
-    return status;
+    if (!forceFresh) return status;
+    return typeof freshStatus === 'function' ? freshStatus() : freshStatus;
   };
   env.context.syncAction_ = () => ({ skipped: true });
   return env;
 }
+
+const stoppedRows = (env) => plain(env.call('readNotifications_')).filter(
+  (row) => row.eventKey === 'live-1:stopped',
+);
 
 test('heartbeatTick enqueues one charge_stopped notification for state 4', () => {
   const env = heartbeatEnv({
@@ -155,10 +160,7 @@ test('heartbeatTick enqueues one charge_stopped notification for state 4', () =>
   });
   env.call('heartbeatTick', Date.now());
   assert.deepEqual(env.statusCalls, [false, true]);
-  const rows = plain(env.call('readNotifications_')).filter(
-    (row) => row.eventKey === 'live-1:stopped',
-  );
-  assert.equal(rows.length, 1);
+  assert.equal(stoppedRows(env).length, 1);
 });
 
 test('heartbeatTick does not enqueue for state 2', () => {
@@ -170,9 +172,42 @@ test('heartbeatTick does not enqueue for state 2', () => {
     sampledAt: '2026-12-08T14:12:40.753Z',
   });
   env.call('heartbeatTick', Date.now());
-  assert.equal(plain(env.call('readNotifications_')).filter(
-    (row) => row.eventKey === 'live-1:stopped',
-  ).length, 0);
+  assert.deepEqual(env.statusCalls, [false, true]);
+  assert.equal(stoppedRows(env).length, 0);
+});
+
+test('heartbeatTick does not enqueue for state 1 or an unknown state', () => {
+  for (const state of ['1', '']) {
+    const env = heartbeatEnv({
+      charging: false,
+      powerW: 0,
+      state,
+      available: true,
+      sampledAt: '2026-12-08T14:12:40.753Z',
+    });
+    env.call('heartbeatTick', Date.now());
+    assert.deepEqual(env.statusCalls, [false, true]);
+    assert.equal(stoppedRows(env).length, 0);
+  }
+});
+
+test('heartbeatTick skips charge_stopped when the forced fresh read throws', () => {
+  const env = heartbeatEnv(
+    {
+      charging: false,
+      powerW: 0,
+      state: '4',
+      available: true,
+      sampledAt: '2026-12-08T14:00:00.000Z',
+    },
+    () => {
+      throw new Error('fresh read failed');
+    },
+  );
+  env.call('heartbeatTick', Date.now());
+  assert.deepEqual(env.statusCalls, [false, true]);
+  assert.equal(stoppedRows(env).length, 0);
+  assert.ok(env.warnings.some((line) => line.includes('charge-stopped status failed')));
 });
 
 test('maybeEnqueueChargeStopped_ treats state 5 like state 4', () => {
