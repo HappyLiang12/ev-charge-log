@@ -292,6 +292,15 @@ function enqueueChargeStoppedNotification_(record, observedAt) {
   });
 }
 
+function maybeEnqueueChargeStopped_(status) {
+  if (!status || status.charging) return null;
+  var state = String(status.state || '');
+  if (state !== '4' && state !== '5') return null;
+  var claim = openLiveClaimWithStart_();
+  if (!claim) return null;
+  return enqueueChargeStoppedNotification_(claim, status.sampledAt || '');
+}
+
 // The time-driven trigger passes an event object, not a number. Any non-number
 // argument falls back to the current time so the event object never reaches
 // `new Date(...)` (which would throw "Invalid time value" on every tick).
@@ -313,6 +322,12 @@ function heartbeatTick(event) {
     var endedEpisode = heartbeatProp_(props, 'EPISODE');
     heartbeatResetEpisode_();
     if (!endedEpisode) return { ok: true, skipped: 'not_charging', claimed: false };
+    var freshStatus = null;
+    try {
+      freshStatus = chargerLiveStatus_(true);
+    } catch (error) {
+      cleanupWarn_('charge-stopped status failed: ' + String((error && error.message) || error));
+    }
     // The scheduled sync is only every 30 minutes. A completed live episode
     // should enqueue its end notification promptly, so run one full sync now.
     var endSync = null;
@@ -322,6 +337,12 @@ function heartbeatTick(event) {
     } catch (error) {
       endSyncError = String(error.message || error);
       cleanupWarn_('heartbeat end sync failed: ' + endSyncError);
+    }
+    var provisional = null;
+    try {
+      provisional = maybeEnqueueChargeStopped_(freshStatus || status);
+    } catch (error) {
+      cleanupWarn_('charge-stopped enqueue failed: ' + String((error && error.message) || error));
     }
     return {
       ok: true,
@@ -333,6 +354,11 @@ function heartbeatTick(event) {
         skipped: endSync.skipped,
       },
       endSyncError: endSyncError || undefined,
+      provisional: provisional && {
+        id: provisional.id,
+        type: provisional.type,
+        eventKey: provisional.eventKey,
+      },
     };
   }
   var episode = heartbeatProp_(props, 'EPISODE');
