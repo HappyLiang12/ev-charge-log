@@ -1,0 +1,11 @@
+FROM node:20-bookworm-slim
+
+WORKDIR /app
+ENV NODE_ENV=production
+
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev
+
+COPY scripts/list-groups.mjs ./scripts/list-groups.mjs
+
+ENTRYPOINT ["node", "/app/scripts/list-groups.mjs"]
