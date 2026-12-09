@@ -197,7 +197,7 @@ export function initOwner({ apiUrl }) {
     } catch {
       els.snapshotImg.hidden = true;
       els.snapshotWarning.hidden = false;
-      els.snapshotWarning.textContent = '快照載入失敗；每分鐘重試。';
+      els.snapshotWarning.textContent = '畫面載入失敗；每分鐘重試。';
     }
   }
 

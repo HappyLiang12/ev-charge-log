@@ -13,6 +13,7 @@ import {
   defaultPeriodValue,
   periodOptionValues,
   carIconPath,
+  carDisplayName,
   recentRecords,
   billPeriodValue,
   formatBillPeriodLabel,
@@ -363,8 +364,12 @@ export function initFamily({ apiUrl, carId }) {
   }
 
   function render() {
-    els.carName.textContent = state.car.name || carId;
-    const icon = carIconPath(state.car.id || carId);
+    const carKey = state.car.id || carId;
+    const fallbackName = carDisplayName(carKey);
+    els.carName.textContent = state.car.name && state.car.name !== carKey
+      ? state.car.name
+      : fallbackName;
+    const icon = carIconPath(carKey);
     els.banner.classList.toggle('no-art', !icon);
     els.carArt.hidden = !icon;
     els.carImage.hidden = !icon;
@@ -521,7 +526,7 @@ export function initFamily({ apiUrl, carId }) {
   function claimErrorLabel(result) {
     const status = result && result.status;
     if (status === 'not_charging') return '';
-    if (status === 'no_snapshot') return '未有快照';
+    if (status === 'no_snapshot') return '未有畫面';
     if (status === 'unavailable') return '讀取唔到充電樁';
     if (status === 'other_car') return '相中係另一部車';
     if (status === 'policy_blocked') return '回饋規則暫停';
@@ -583,7 +588,7 @@ export function initFamily({ apiUrl, carId }) {
     } catch {
       els.snapshotImg.hidden = true;
       els.snapshotWarning.hidden = false;
-      els.snapshotWarning.textContent = '快照載入失敗；每分鐘重試。';
+      els.snapshotWarning.textContent = '畫面載入失敗；每分鐘重試。';
     }
   }
 
@@ -809,7 +814,7 @@ export function initFamily({ apiUrl, carId }) {
       onError: () => {
         els.snapshotPanel.hidden = false;
         els.snapshotWarning.hidden = false;
-        els.snapshotWarning.textContent = '快照更新失敗；每分鐘重試。';
+        els.snapshotWarning.textContent = '畫面更新失敗；每分鐘重試。';
       },
     });
   }

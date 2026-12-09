@@ -31,6 +31,7 @@ import {
   defaultPeriodValue,
   periodOptionValues,
   carIconPath,
+  carDisplayName,
   filterByMonth,
   recentRecords,
   billPeriodValue,
@@ -496,4 +497,12 @@ test('carIconPath maps the three family cars and leaves unknown cars unstyled', 
   assert.equal(carIconPath('leaf'), '');
   assert.equal(carIconPath('unassigned'), '');
   assert.equal(carIconPath(null), '');
+});
+
+test('carDisplayName gives Vigo its display capitalization', () => {
+  assert.equal(carDisplayName('vigo'), 'Vigo');
+  assert.equal(carDisplayName('VIGO'), 'Vigo');
+  assert.equal(carDisplayName('model3'), 'Model3');
+  assert.equal(carDisplayName('ix3'), 'iX3');
+  assert.equal(carDisplayName('leaf'), 'leaf');
 });
