@@ -225,9 +225,20 @@ const CAR_ICON_PATHS = Object.freeze({
   vigo: 'assets/cars/vigo.jpg',
 });
 
+const CAR_DISPLAY_NAMES = Object.freeze({
+  model3: 'Model3',
+  ix3: 'iX3',
+  vigo: 'Vigo',
+});
+
 export function carIconPath(carId) {
   const key = String(carId || '').toLowerCase();
   return Object.prototype.hasOwnProperty.call(CAR_ICON_PATHS, key) ? CAR_ICON_PATHS[key] : '';
+}
+
+export function carDisplayName(carId) {
+  const key = String(carId || '').toLowerCase();
+  return CAR_DISPLAY_NAMES[key] || String(carId || '');
 }
 
 export function normalizeSnapshotCoverage(value) {

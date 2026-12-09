@@ -161,6 +161,7 @@ test('family UI: garage banner shows the car artwork and selected-period meta', 
     const banner = ui.document.getElementById('familyCarBanner');
     assert.ok(banner);
     assert.equal(ui.document.querySelector('#familyView .topbar'), null);
+    assert.equal(ui.document.querySelector('#familyCarBanner .eyebrow'), null);
     assert.equal(ui.document.getElementById('familyCarName').textContent, 'Model 3');
     assert.equal(
       ui.document.getElementById('familyCarImage').getAttribute('src'),
@@ -293,7 +294,7 @@ test('family UI: sync Tesla, claim, and delete through the live API contract', {
     await waitFor(() => ui.document.querySelectorAll('#familyRates .owner-card').length === 1);
     assert.deepEqual(
       Array.from(ui.document.querySelectorAll('#familyView main > section h2')).map((h) => h.textContent),
-      ['充電狀態', '即時快照', '帳單', '未配對充電樁紀錄', '最近紀錄', '費率與拆分', '匯出'],
+      ['充電樁狀態', '即時畫面', '帳單', '未配對充電樁紀錄', '最近紀錄', '中電收費', '匯出'],
     );
     assert.equal(ui.document.querySelectorAll('#familyRates .owner-card a').length, 2);
 

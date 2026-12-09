@@ -15,7 +15,7 @@
     <header class="topbar">
       <div>
         <h1>EV 充電紀錄</h1>
-        <p class="subtitle">家庭充電記錄</p>
+        <p class="subtitle">充電記錄</p>
       </div>
     </header>
     <main>
@@ -32,7 +32,6 @@
         <img id="familyCarImage" alt="" />
       </div>
       <div class="garage-copy">
-        <span class="eyebrow">家庭充電</span>
         <h1 id="familyCarName">充電紀錄</h1>
         <span id="familyCarMeta" class="hero-meta"></span>
       </div>
@@ -60,7 +59,7 @@
         </div>
         <div class="stat">
           <div id="familyKwh" class="stat-value">—</div>
-          <div class="stat-label">期間 kWh</div>
+          <div class="stat-label">kWh</div>
         </div>
         <div class="stat">
           <div id="familyCost" class="stat-value">—</div>
@@ -74,23 +73,23 @@
 
       <section id="familyLivePanel" class="panel live-panel" hidden>
         <div class="live-title-row">
-          <h2>充電狀態</h2>
+          <h2>充電樁狀態</h2>
           <span id="familyLiveState" class="live-state">—</span>
         </div>
         <div class="live-metrics">
           <div class="live-metric"><strong id="familyLivePower">—</strong><span>即時功率</span></div>
-          <div class="live-metric"><strong id="familyLiveSample">—</strong><span>最後取樣</span></div>
+          <div class="live-metric"><strong id="familyLiveSample">—</strong><span>最後更新時間</span></div>
         </div>
         <p id="familyLiveHint" class="hint">每 5 分鐘讀取充電樁狀態；完成後以 Tesla 紀錄為準。</p>
       </section>
 
       <section id="familySnapshotPanel" class="panel snapshot-panel" hidden>
         <div class="owner-toolbar">
-          <h2>即時快照</h2>
+          <h2>即時畫面</h2>
           <span id="familySnapshotTime" class="hint"></span>
         </div>
         <div class="snapshot-link">
-          <img id="familySnapshotImg" class="snapshot-image" alt="充電位最新快照" hidden />
+          <img id="familySnapshotImg" class="snapshot-image" alt="充電位最新畫面" hidden />
         </div>
         <p id="familySnapshotWarning" class="hint snapshot-warning" hidden></p>
         <p id="familySnapshotHint" class="hint">每 60 秒更新；相機每 5 分鐘拍攝一次。</p>
@@ -117,7 +116,7 @@
       </section>
 
       <section class="panel">
-        <h2>費率與拆分</h2>
+        <h2>中電收費</h2>
         <p id="familySplit" class="hint">—</p>
         <div id="familyRates" class="owner-cards"></div>
         <p class="hint">實際電費以中電賬單為準。</p>
@@ -154,11 +153,11 @@
 
       <section id="ownerSnapshotPanel" class="panel snapshot-panel" hidden>
         <div class="owner-toolbar">
-          <h2>即時快照</h2>
+          <h2>即時畫面</h2>
           <span id="ownerSnapshotTime" class="hint"></span>
         </div>
         <div class="snapshot-link">
-          <img id="ownerSnapshotImg" class="snapshot-image" alt="充電位最新快照" hidden />
+          <img id="ownerSnapshotImg" class="snapshot-image" alt="充電位最新畫面" hidden />
         </div>
         <p id="ownerSnapshotWarning" class="hint snapshot-warning" hidden></p>
         <p id="ownerSnapshotHint" class="hint">每 60 秒更新；相機每 5 分鐘拍攝一次。</p>
@@ -166,12 +165,12 @@
 
       <section id="ownerLivePanel" class="panel live-panel" hidden>
         <div class="live-title-row">
-          <h2>充電狀態</h2>
+          <h2>充電樁狀態</h2>
           <span id="ownerLiveState" class="live-state">—</span>
         </div>
         <div class="live-metrics">
           <div class="live-metric"><strong id="ownerLivePower">—</strong><span>即時功率</span></div>
-          <div class="live-metric"><strong id="ownerLiveSample">—</strong><span>最後取樣</span></div>
+          <div class="live-metric"><strong id="ownerLiveSample">—</strong><span>最後更新時間</span></div>
         </div>
         <p id="ownerLiveHint" class="hint">每 5 分鐘讀取充電樁狀態；完成後以 Tesla 紀錄為準。</p>
       </section>
