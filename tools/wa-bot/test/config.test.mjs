@@ -14,7 +14,17 @@ test('readConfig accepts one group JID', () => {
     relaySecret: 'secret',
     groupJid: '120363000000000000@g.us',
     authDir: DEFAULT_AUTH_DIR,
+    pairPhone: '',
   });
+});
+
+test('readConfig normalizes an optional pairing phone and rejects invalid values', () => {
+  assert.equal(readConfig(valid).pairPhone, '');
+  assert.equal(
+    readConfig({ ...valid, WA_PAIR_PHONE: '+852 9123 4567' }).pairPhone,
+    '85291234567',
+  );
+  assert.throws(() => readConfig({ ...valid, WA_PAIR_PHONE: 'not-a-number' }), /WA_PAIR_PHONE/);
 });
 
 test('readConfig defaults the auth dir to the Pi path', () => {

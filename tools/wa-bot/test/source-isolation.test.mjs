@@ -63,6 +63,12 @@ test('the socket registers exactly the creds and connection events', () => {
   assert.deepEqual([...names].sort(), ['connection.update', 'creds.update']);
 });
 
+test('pairing code is requested only for an unregistered configured phone', () => {
+  assert.match(index, /if \(config\.pairPhone && !state\.creds\.registered\)/);
+  assert.match(index, /sock\.requestPairingCode\(config\.pairPhone\)/);
+  assert.doesNotMatch(index, /requestPairingCode\([^)]*\+/);
+});
+
 test('the only sendMessage call site is the configured-group wrapper', () => {
   const callSites = Object.entries(sources)
     .map(([file, source]) => [file, (source.match(/sendMessage\(/g) || []).length])

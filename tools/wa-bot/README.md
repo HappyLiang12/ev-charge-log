@@ -28,6 +28,14 @@ or send to any other JID.
 11. Add the account to the temporary test group.
 12. Set `WA_GROUP_JID` to that group's JID and restart the service.
 
+### Pairing code (optional)
+
+If a QR is hard to scan, set `WA_PAIR_PHONE` in the environment to the
+international phone digits (country code, no `+`). On the first unregistered
+start the service prints an 8-digit pairing code instead of a QR. Enter it from
+WhatsApp → Linked Devices → Link with phone number. Remove `WA_PAIR_PHONE` and
+restart after pairing; a registered auth directory ignores it.
+
 The outbox has no lease: **exactly one sender may be paired and running at a
 time**. Stop the Mac sender before starting the Pi sender (and vice versa);
 two live senders would both post the same pending rows and duplicate every
