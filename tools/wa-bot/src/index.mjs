@@ -30,6 +30,7 @@ async function main() {
   // exit, or the encrypted auth state can be truncated. Track the latest write.
   let savedCreds = Promise.resolve();
   let poller = null;
+  let pairingCodeRequested = false;
 
   sock.ev.on('creds.update', () => {
     savedCreds = Promise.resolve()
@@ -41,7 +42,22 @@ async function main() {
   });
 
   sock.ev.on('connection.update', async (update) => {
-    if (update.qr) qrcode.generate(update.qr, { small: true });
+    if (update.qr) {
+      if (config.pairPhone && !state.creds.registered) {
+        if (!pairingCodeRequested) {
+          pairingCodeRequested = true;
+          try {
+            const code = await sock.requestPairingCode(config.pairPhone);
+            console.log('pairing code', code);
+          } catch (error) {
+            console.error('pairing code failed', error.message);
+            qrcode.generate(update.qr, { small: true });
+          }
+        }
+      } else {
+        qrcode.generate(update.qr, { small: true });
+      }
+    }
     if (update.connection === 'open') {
       // Sends before the socket is open throw and would ack rows failed,
       // burning the server's attempts. Start polling only once, after open.
