@@ -897,6 +897,7 @@ function ensureStartNotificationSafe_(record) {
   try {
     return ensureStartNotification_(record);
   } catch (error) {
+    cleanupWarn_('liveClaim start notification failed: ' + String(error.message || error));
     return null;
   }
 }
@@ -1013,7 +1014,12 @@ function liveClaimAction_(data) {
     return { claim: claim };
   });
   if (created.existing) {
-    ensureStartNotificationSafe_(created.existing);
+    // The lock above was released; re-read so a session that completed in the
+    // meantime cannot receive a late start row.
+    withScriptLock_(function () {
+      var fresh = findRecord_(readLog_(), created.existing.id);
+      if (fresh) ensureStartNotificationSafe_(fresh);
+    });
     return { status: 'claimed', existing: true, claimId: created.existing.id, snapshotId: snapshot.id, confidence: null, reason: 'already claimed' };
   }
   return cacheLiveClaim_(cache, plan.cacheKey, {
