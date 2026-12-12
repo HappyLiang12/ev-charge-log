@@ -1,6 +1,6 @@
 # Family-Triggered Start Claim and Notification Design
 
-**Status:** Backlog / Proposed (not implemented)
+**Status:** Implemented (2026-12-12)
 **Date:** 2026-12-12
 **Scope:** Make a family-page load promptly claim a charging session and enqueue the start notification without exposing `heartbeatTick`.
 
@@ -123,4 +123,4 @@ sequenceDiagram
 
 ## Backlog status
 
-This is a product case for the main chat, not part of the Phase 0 observability implementation. The implementation plan is separate and should not be executed without approval.
+This was a separate product case, not part of the Phase 0 observability implementation. It was implemented after explicit approval; the plan remains the historical task breakdown.
