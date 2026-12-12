@@ -36,76 +36,160 @@ function errorClass_(error) {
   return 'error';
 }
 
+// Known doPost actions. The action name arrives in the request body, so the api
+// log records a recognized name or "unknown" and never the raw client string.
+var POST_ACTIONS_ = [
+  'sync', 'identify', 'liveClaim', 'snapshot', 'outbox', 'ackNotification',
+  'delete', 'assign', 'claim', 'ignore', 'reassign', 'refreshRates', 'bill',
+  'publishBill', 'relayConfig', 'cleanup',
+];
+
 function doGet(e) {
+  var started = Date.now();
+  var action = 'unknown';
+  var lockWaitMs = 0;
+  var lockHoldMs = 0;
+  var ok = false;
+  var errorClass = '';
   try {
     var params = (e && e.parameter) || {};
     // Status only calls Tesla; it must not queue behind Sheet writes or a sync.
-    if (params.status !== undefined) return json_(chargerStatusPayload_());
+    if (params.status !== undefined) {
+      action = 'status';
+      var statusResult = json_(chargerStatusPayload_());
+      ok = true;
+      return statusResult;
+    }
     // Reads migrate headers (ensureHeader_ writes), so they share the POST lock.
     var lock = LockService.getScriptLock();
+    var waitStart = Date.now();
     lock.waitLock(30000);
+    lockWaitMs = Date.now() - waitStart;
+    var holdStart = Date.now();
     try {
-      if (params.latestImage !== undefined) return json_(latestImagePayload_());
-      if (params.recordImage !== undefined) return json_(recordImagePayload_(params.recordImage));
-      if (params.latest !== undefined) return json_(latestSnapshotPayload_());
-      if (params.owner !== undefined) return json_(ownerPayload_());
-      if (params.car) return json_(familyPayload_(params.car));
-      throw new Error('Missing car or owner parameter');
+      if (params.latestImage !== undefined) action = 'latestImage';
+      else if (params.recordImage !== undefined) action = 'recordImage';
+      else if (params.latest !== undefined) action = 'latest';
+      else if (params.owner !== undefined) action = 'owner';
+      else if (params.car) action = 'family';
+      else throw new Error('Missing car or owner parameter');
+      var result = action === 'latestImage' ? latestImagePayload_()
+        : action === 'recordImage' ? recordImagePayload_(params.recordImage)
+          : action === 'latest' ? latestSnapshotPayload_()
+            : action === 'owner' ? ownerPayload_()
+              : familyPayload_(params.car);
+      var payload = json_(result);
+      ok = true;
+      return payload;
     } finally {
+      lockHoldMs = Date.now() - holdStart;
       lock.releaseLock();
     }
   } catch (error) {
+    errorClass = errorClass_(error);
     return json_({ ok: false, error: String(error.message || error) });
+  } finally {
+    logEvent_({
+      evt: 'api',
+      action: action,
+      ms: Date.now() - started,
+      lockWaitMs: lockWaitMs,
+      lockHoldMs: lockHoldMs,
+      ok: ok,
+      errorClass: errorClass || undefined,
+    });
   }
 }
 
 function doPost(e) {
+  var started = Date.now();
+  var action = 'unknown';
+  var lockWaitMs = 0;
+  var lockHoldMs = 0;
+  var ok = false;
+  var errorClass = '';
   try {
     var raw = e && e.postData ? e.postData.contents : '';
     if (!raw || raw.length > MAX_SNAPSHOT_BODY_BYTES_) throw new Error('Request body too large');
     var data = JSON.parse(raw);
-    var action = String(data.action || '');
-    if (action !== 'snapshot' && raw.length > MAX_BODY_BYTES_) throw new Error('Request body too large');
+    var requestedAction = String(data.action || '');
+    action = POST_ACTIONS_.indexOf(requestedAction) === -1 ? 'unknown' : requestedAction;
+    if (requestedAction !== 'snapshot' && raw.length > MAX_BODY_BYTES_) throw new Error('Request body too large');
     // Sync fetches Tesla outside the lock and locks only for Sheet reads/writes.
-    if (action === 'sync') return json_(merge_({ ok: true }, syncAction_(data)));
+    if (requestedAction === 'sync') {
+      var syncResult = json_(merge_({ ok: true }, syncAction_(data)));
+      ok = true;
+      return syncResult;
+    }
     // Identify reads Drive and calls Vision/VLM outside the lock; identifySession_
     // takes short locks for its own Sheet reads and the final suggestion write.
-    if (action === 'identify') return json_(merge_({ ok: true }, identifyAction_(data)));
+    if (requestedAction === 'identify') {
+      var identifyResult = json_(merge_({ ok: true }, identifyAction_(data)));
+      ok = true;
+      return identifyResult;
+    }
     // The live claim runs Vision/VLM outside the sheet lock and takes short
     // locks for its own reads and the claim write.
-    if (action === 'liveClaim') return json_(merge_({ ok: true }, liveClaimAction_(data)));
-    if (action === 'snapshot') {
+    if (requestedAction === 'liveClaim') {
+      var liveClaimResult = json_(merge_({ ok: true }, liveClaimAction_(data)));
+      ok = true;
+      return liveClaimResult;
+    }
+    if (requestedAction === 'snapshot') {
       var snapshotLock = LockService.getScriptLock();
+      var snapshotWaitStart = Date.now();
       snapshotLock.waitLock(30000);
+      lockWaitMs = Date.now() - snapshotWaitStart;
+      var snapshotHoldStart = Date.now();
       try {
-        return json_(merge_({ ok: true }, snapshotAction_(data)));
+        var snapshotResult = json_(merge_({ ok: true }, snapshotAction_(data)));
+        ok = true;
+        return snapshotResult;
       } finally {
+        lockHoldMs = Date.now() - snapshotHoldStart;
         snapshotLock.releaseLock();
       }
     }
     var lock = LockService.getScriptLock();
+    var waitStart = Date.now();
     lock.waitLock(30000);
+    lockWaitMs = Date.now() - waitStart;
+    var holdStart = Date.now();
     try {
       var result;
-      if (action === 'outbox') result = outboxAction_(data);
-      else if (action === 'ackNotification') result = ackNotificationAction_(data);
-      else if (action === 'delete') result = deleteAction_(data);
-      else if (action === 'assign') result = assignAction_(data);
-      else if (action === 'claim') result = claimAction_(data);
-      else if (action === 'ignore') result = ignoreAction_(data);
-      else if (action === 'reassign') result = reassignAction_(data);
-      else if (action === 'refreshRates') result = ratesAction_(data);
-      else if (action === 'bill') result = billAction_(data);
-      else if (action === 'publishBill') result = publishBillAction_(data);
-      else if (action === 'relayConfig') result = relayConfigAction_(data);
-      else if (action === 'cleanup') result = cleanupAction_(data);
+      if (requestedAction === 'outbox') result = outboxAction_(data);
+      else if (requestedAction === 'ackNotification') result = ackNotificationAction_(data);
+      else if (requestedAction === 'delete') result = deleteAction_(data);
+      else if (requestedAction === 'assign') result = assignAction_(data);
+      else if (requestedAction === 'claim') result = claimAction_(data);
+      else if (requestedAction === 'ignore') result = ignoreAction_(data);
+      else if (requestedAction === 'reassign') result = reassignAction_(data);
+      else if (requestedAction === 'refreshRates') result = ratesAction_(data);
+      else if (requestedAction === 'bill') result = billAction_(data);
+      else if (requestedAction === 'publishBill') result = publishBillAction_(data);
+      else if (requestedAction === 'relayConfig') result = relayConfigAction_(data);
+      else if (requestedAction === 'cleanup') result = cleanupAction_(data);
       else throw new Error('Invalid action');
-      return json_(merge_({ ok: true }, result));
+      var lockedResult = json_(merge_({ ok: true }, result));
+      ok = true;
+      return lockedResult;
     } finally {
+      lockHoldMs = Date.now() - holdStart;
       lock.releaseLock();
     }
   } catch (error) {
+    errorClass = errorClass_(error);
     return json_({ ok: false, error: String(error.message || error) });
+  } finally {
+    logEvent_({
+      evt: 'api',
+      action: action,
+      ms: Date.now() - started,
+      lockWaitMs: lockWaitMs,
+      lockHoldMs: lockHoldMs,
+      ok: ok,
+      errorClass: errorClass || undefined,
+    });
   }
 }
 
