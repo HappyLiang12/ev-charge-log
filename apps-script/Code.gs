@@ -3,6 +3,39 @@ var MAX_SNAPSHOT_BODY_BYTES_ = 1300000;
 var MAX_SNAPSHOT_IMAGE_BYTES_ = 900000;
 var SNAPSHOT_MAX_AGE_MS_ = 10 * 60 * 1000;
 
+// Observability is monitoring-only: logEvent_ emits one JSON line built from
+// this whitelist, so record IDs, Tesla keys, JIDs, plates, secrets and URLs can
+// never reach the Apps Script log.
+var LOG_KEYS_ = [
+  'evt', 'action', 'ms', 'lockWaitMs', 'lockHoldMs', 'ok', 'errorClass',
+  'records', 'bytes', 'cacheHit', 'driveMs', 'imageBytes',
+  'pending', 'sent', 'waStatus', 'at',
+];
+
+function sanitizeLogEvent_(event) {
+  var out = {};
+  for (var i = 0; i < LOG_KEYS_.length; i += 1) {
+    var key = LOG_KEYS_[i];
+    if (event && event[key] !== undefined) out[key] = event[key];
+  }
+  return out;
+}
+
+function logEvent_(event) {
+  try {
+    console.log(JSON.stringify(sanitizeLogEvent_(event)));
+  } catch (error) {
+    // Logging must never affect the request path.
+  }
+}
+
+function errorClass_(error) {
+  var message = String((error && error.message) || error || '');
+  if (/lock/i.test(message)) return 'lock_timeout';
+  if (/Unknown|Invalid|Missing/i.test(message)) return 'validation';
+  return 'error';
+}
+
 function doGet(e) {
   try {
     var params = (e && e.parameter) || {};
