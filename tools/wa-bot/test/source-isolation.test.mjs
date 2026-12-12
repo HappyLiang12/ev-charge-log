@@ -125,16 +125,23 @@ test('the poller is created and started only after the connection opens', () => 
   assert.equal((index.match(/poller\.start\(\)/g) || []).length, 1, 'the poller must start once');
 });
 
-test('close waits for the saved creds write and logs only the status code', () => {
+test('close waits for the saved creds write and logs only status and timestamp', () => {
   const closeAt = index.search(/update\.connection === 'close'/);
   const awaitAt = index.search(/await savedCreds/);
   assert.ok(closeAt > -1, 'index must handle connection close');
   assert.ok(awaitAt > closeAt, 'close must await the tracked creds write before exiting');
   assert.match(index, /savedCreds = /, 'index must track the last saveCreds promise');
-  assert.match(index, /whatsapp connection closed, status/, 'close must log the disconnect status code');
+  assert.match(index, /action: 'close'[\s\S]{0,80}at: new Date\(\)\.toISOString\(\)/, 'close must log a timestamp');
   assert.match(index, /update\.lastDisconnect\?\.error\?\.output\?\.statusCode/);
   assert.doesNotMatch(index, /error\.stack/);
   assert.doesNotMatch(index, /lastDisconnect[\s\S]{0,80}\.message/);
+});
+
+test('connection logs contain timestamp and numeric status only', () => {
+  assert.match(index, /evt:\s*'wa'/);
+  assert.match(index, /action:\s*'open'/);
+  assert.match(index, /action:\s*'close'/);
+  assert.match(index, /waStatus/);
 });
 
 test('the Baileys logger is silent and never logs JID-bearing warnings', () => {

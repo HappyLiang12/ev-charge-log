@@ -59,6 +59,7 @@ async function main() {
       }
     }
     if (update.connection === 'open') {
+      console.error(JSON.stringify({ evt: 'wa', action: 'open', at: new Date().toISOString() }));
       // Sends before the socket is open throw and would ack rows failed,
       // burning the server's attempts. Start polling only once, after open.
       if (!poller) {
@@ -72,9 +73,13 @@ async function main() {
     }
     if (update.connection === 'close') {
       if (poller) poller.stop();
+      console.error(JSON.stringify({
+        evt: 'wa',
+        action: 'close',
+        at: new Date().toISOString(),
+        waStatus: update.lastDisconnect?.error?.output?.statusCode ?? 'unknown',
+      }));
       await savedCreds;
-      const statusCode = update.lastDisconnect?.error?.output?.statusCode ?? 'unknown';
-      console.error('whatsapp connection closed, status', statusCode);
       process.exit(1);
     }
   });
