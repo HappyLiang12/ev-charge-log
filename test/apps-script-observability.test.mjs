@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { createAppsScriptEnv } from './fake-apps-script.mjs';
@@ -180,3 +181,115 @@ test('doPost never logs an unrecognized action value', () => {
   assert.equal(captured[0].errorClass, 'validation');
   assert.equal(JSON.stringify(captured[0]).includes('private-value-123'), false);
 });
+
+test('image and outbox paths emit the monitoring fields', () => {
+  const source = readFileSync(new URL('../apps-script/Code.gs', import.meta.url), 'utf8');
+  assert.match(source, /evt:\s*'image'/);
+  assert.match(source, /action:\s*'latestImage'/);
+  assert.match(source, /action:\s*'recordImage'/);
+  assert.match(source, /imageBytes/);
+  assert.match(source, /cacheHit/);
+  assert.match(source, /evt:\s*'outbox'/);
+  assert.match(source, /pending:\s*result\.notifications\.length/);
+});
+
+const RELAY_SECRET = 'observability-relay-secret';
+const SNAPSHOT_BYTES = 4;
+
+function snapshotBody(overrides = {}) {
+  const body = {
+    action: 'snapshot',
+    id: 'snap-' + Math.floor(Date.now() / 1000),
+    capturedAt: new Date().toISOString(),
+    width: 1920,
+    height: 1080,
+    image: Buffer.from([0xff, 0xd8, 0xff, 0xd9]).toString('base64'),
+    ...overrides,
+  };
+  const canonical = [body.id, body.capturedAt, body.width, body.height, body.image].join('\n');
+  body.signature = crypto.createHmac('sha256', RELAY_SECRET).update(canonical).digest('hex');
+  return body;
+}
+
+function imageEvents(captured) {
+  return captured.filter((event) => event.evt === 'image');
+}
+
+test('latestImage logs Drive cost and image size without identifiers', () => {
+  const { env, captured } = instrumented({ props: { RELAY_HMAC_SECRET: RELAY_SECRET } });
+  assert.equal(send(env, snapshotBody()).ok, true);
+  captured.length = 0;
+  const response = JSON.parse(env.call('doGet', { parameter: { latestImage: '1' } }).getContent());
+  assert.equal(response.ok, true);
+  const events = imageEvents(captured);
+  assert.equal(events.length, 1);
+  assert.equal(events[0].action, 'latestImage');
+  assert.equal(events[0].imageBytes, SNAPSHOT_BYTES);
+  assert.equal(events[0].cacheHit, false);
+  assert.equal(events[0].driveMs >= 0, true);
+  assertWhitelisted(env, events[0]);
+  assert.equal(JSON.stringify(events[0]).includes('file-'), false);
+});
+
+test('recordImage logs the cache miss and the cache hit', () => {
+  const capturedAt = new Date().toISOString();
+  const sheets = defaultSheets();
+  sheets.Log.push([
+    'rec-observability', capturedAt, '', '', 'model3', 0, 0, '', '', '', '', '',
+    'live', '', '', '', '', '', '', '', '', '',
+  ]);
+  const { env, captured } = instrumented({
+    sheets,
+    props: { RELAY_HMAC_SECRET: RELAY_SECRET },
+  });
+  assert.equal(send(env, snapshotBody({ capturedAt })).ok, true);
+
+  captured.length = 0;
+  const miss = JSON.parse(env.call('doGet', { parameter: { recordImage: 'rec-observability' } }).getContent());
+  assert.equal(miss.ok, true);
+  assert.equal(miss.image.length > 0, true);
+  const missEvents = imageEvents(captured);
+  assert.equal(missEvents.length, 1);
+  assert.equal(missEvents[0].action, 'recordImage');
+  assert.equal(missEvents[0].cacheHit, false);
+  assert.equal(missEvents[0].imageBytes, SNAPSHOT_BYTES);
+  assert.equal(missEvents[0].driveMs >= 0, true);
+
+  captured.length = 0;
+  const hit = JSON.parse(env.call('doGet', { parameter: { recordImage: 'rec-observability' } }).getContent());
+  assert.equal(hit.image, miss.image);
+  const hitEvents = imageEvents(captured);
+  assert.equal(hitEvents.length, 1);
+  assert.equal(hitEvents[0].cacheHit, true);
+  assert.equal(hitEvents[0].driveMs, 0);
+  assert.equal(hitEvents[0].imageBytes, miss.image.length);
+  assertWhitelisted(env, hitEvents[0]);
+});
+
+test('outbox logs only the pending count', () => {
+  const { env, captured } = instrumented({ props: { RELAY_HMAC_SECRET: RELAY_SECRET } });
+  const at = new Date().toISOString();
+  const signature = crypto.createHmac('sha256', RELAY_SECRET).update('outbox\n' + at).digest('hex');
+  const response = send(env, { action: 'outbox', at, signature });
+  assert.equal(response.ok, true);
+  assert.deepEqual(response.notifications, []);
+  const events = captured.filter((event) => event.evt === 'outbox');
+  assert.equal(events.length, 1);
+  assert.equal(events[0].action, 'outbox');
+  assert.equal(events[0].pending, 0);
+  assert.equal(JSON.stringify(events[0]).includes(at), false);
+  assertWhitelisted(env, events[0]);
+});
+
+test('outbox logs nothing when the signature is rejected', () => {
+  const { env, captured } = instrumented({ props: { RELAY_HMAC_SECRET: RELAY_SECRET } });
+  const at = new Date().toISOString();
+  const response = send(env, { action: 'outbox', at, signature: 'deadbeef' });
+  assert.equal(response.ok, false);
+  assert.match(response.error, /Invalid signature/);
+  assert.deepEqual(captured.filter((event) => event.evt === 'outbox'), []);
+  assert.equal(captured.length, 1);
+  assert.equal(captured[0].evt, 'api');
+  assert.equal(captured[0].ok, false);
+});
+

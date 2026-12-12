@@ -157,8 +157,14 @@ function doPost(e) {
     var holdStart = Date.now();
     try {
       var result;
-      if (requestedAction === 'outbox') result = outboxAction_(data);
-      else if (requestedAction === 'ackNotification') result = ackNotificationAction_(data);
+      if (requestedAction === 'outbox') {
+        result = outboxAction_(data);
+        logEvent_({
+          evt: 'outbox',
+          action: 'outbox',
+          pending: result.notifications.length,
+        });
+      } else if (requestedAction === 'ackNotification') result = ackNotificationAction_(data);
       else if (requestedAction === 'delete') result = deleteAction_(data);
       else if (requestedAction === 'assign') result = assignAction_(data);
       else if (requestedAction === 'claim') result = claimAction_(data);
@@ -518,7 +524,15 @@ function latestSnapshotPayload_() {
 function latestImagePayload_() {
   var snapshot = readLatestSnapshot_();
   if (!snapshot) return { ok: true, snapshot: null };
+  var driveStart = Date.now();
   var bytes = DriveApp.getFileById(snapshot.driveFileId).getBlob().getBytes();
+  logEvent_({
+    evt: 'image',
+    action: 'latestImage',
+    driveMs: Date.now() - driveStart,
+    imageBytes: bytes.length,
+    cacheHit: false,
+  });
   return {
     ok: true,
     snapshot: {
@@ -540,7 +554,7 @@ var FAMILY_SYNC_MIN_MS_ = 5 * 60 * 1000;
 
 // The Drive thumbnail endpoint serves a private file without a browser session;
 // the full crop stays in Drive and the browser never needs a Google login.
-function driveThumbnailBase64_(fileId) {
+function driveThumbnailBase64_(fileId, stats) {
   var id = String(fileId || '');
   if (!id) return null;
   var key = 'thumb:' + id + ':' + RECORD_THUMB_SIZE_;
@@ -548,10 +562,14 @@ function driveThumbnailBase64_(fileId) {
   try {
     cache = CacheService.getScriptCache();
     var cached = cache.get(key);
-    if (cached) return cached;
+    if (cached) {
+      if (stats) stats.cacheHit = true;
+      return cached;
+    }
   } catch (error) {
     cache = null;
   }
+  var driveStart = Date.now();
   var bytes = null;
   try {
     var meta = UrlFetchApp.fetch(
@@ -572,6 +590,10 @@ function driveThumbnailBase64_(fileId) {
   }
   if (!bytes || !bytes.length) {
     try { bytes = DriveApp.getFileById(id).getBlob().getBytes(); } catch (error) { bytes = null; }
+  }
+  if (stats) {
+    stats.driveMs = Date.now() - driveStart;
+    stats.bytes = bytes ? bytes.length : 0;
   }
   if (!bytes || !bytes.length) return null;
   var base64 = Utilities.base64Encode(bytes);
@@ -648,7 +670,15 @@ function recordImagePayload_(recordId) {
     } catch (error) { /* not cacheable */ }
   }
   if (!resolved.id) return { ok: true, recordId: id, snapshot: null };
-  var image = driveThumbnailBase64_(resolved.driveFileId);
+  var imageStats = { cacheHit: false, driveMs: 0, bytes: 0 };
+  var image = driveThumbnailBase64_(resolved.driveFileId, imageStats);
+  logEvent_({
+    evt: 'image',
+    action: 'recordImage',
+    driveMs: imageStats.driveMs,
+    imageBytes: imageStats.bytes || (image ? image.length : 0),
+    cacheHit: imageStats.cacheHit,
+  });
   return {
     ok: true,
     recordId: id,
