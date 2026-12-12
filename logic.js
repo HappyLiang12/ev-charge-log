@@ -185,6 +185,42 @@ export function costForKwh(kWh, rates, nowIso = new Date().toISOString()) {
   return kWh * cents / 100;
 }
 
+// Splits a fixed-power estimate across peak boundaries so a session that
+// started before 16:00 is not repriced at the peak rate as a whole.
+export function costForKwhWindow(kWh, fromIso, toIso, rates) {
+  const start = Date.parse(fromIso);
+  const end = Date.parse(toIso);
+  if (!(kWh > 0) || !Number.isFinite(start) || !Number.isFinite(end) || end <= start) return 0;
+  const picked = selectRate(monthKey(fromIso), rates);
+  if (!picked.rate) return null;
+  const peakStart = timeMinutes(picked.rate.peakStart);
+  const peakEnd = timeMinutes(picked.rate.peakEnd);
+  if (peakStart === null || peakEnd === null) return costForKwh(kWh, rates, toIso);
+  const bounds = [start, end];
+  const firstDay = Date.UTC(
+    new Date(start + HK_OFFSET_MS).getUTCFullYear(),
+    new Date(start + HK_OFFSET_MS).getUTCMonth(),
+    new Date(start + HK_OFFSET_MS).getUTCDate(),
+  ) - HK_OFFSET_MS;
+  for (let day = firstDay - 86400000; day <= end + 86400000; day += 86400000) {
+    for (const boundary of [day + peakStart * 60000, day + peakEnd * 60000]) {
+      if (boundary > start && boundary < end) bounds.push(boundary);
+    }
+  }
+  bounds.sort((a, b) => a - b);
+  const totalMs = end - start;
+  let cost = 0;
+  for (let i = 1; i < bounds.length; i += 1) {
+    const sliceMs = bounds[i] - bounds[i - 1];
+    if (sliceMs <= 0) continue;
+    const sliceKwh = kWh * sliceMs / totalMs;
+    const sliceCost = costForKwh(sliceKwh, rates, new Date(bounds[i - 1] + sliceMs / 2).toISOString());
+    if (sliceCost === null) return null;
+    cost += sliceCost;
+  }
+  return cost;
+}
+
 export function familyPageUrl(href, carId) {
   const url = new URL(href);
   url.search = '';

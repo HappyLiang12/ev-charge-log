@@ -94,6 +94,8 @@ export function initOwner({ apiUrl }) {
     liveState: byId('ownerLiveState'),
     livePower: byId('ownerLivePower'),
     liveSample: byId('ownerLiveSample'),
+    liveCost: byId('ownerLiveCost'),
+    liveCostNote: byId('ownerLiveCostNote'),
     billFile: byId('ownerBillFile'),
     billManualBtn: byId('ownerBillManualBtn'),
     billStatus: byId('ownerBillStatus'),
@@ -1172,6 +1174,11 @@ export function initOwner({ apiUrl }) {
     els.liveState.dataset.state = !live.available ? 'warn' : charging ? 'charging' : 'idle';
     els.livePower.textContent = live.available && live.powerW > 0 ? `${(live.powerW / 1000).toFixed(1)} kW` : '—';
     els.liveSample.textContent = live.sampledAt ? formatHkTime12(live.sampledAt) : '—';
+    const estimate = live.active && Number.isFinite(live.cost) && Number.isFinite(live.kWh);
+    els.liveCost.textContent = estimate ? `$${live.cost.toFixed(3)}` : '—';
+    els.liveCostNote.textContent = estimate
+      ? `估算電費 · 約 ${live.kWh.toFixed(2)} kWh`
+      : '估算電費';
     const liveClaim = state.records.find((record) => (
       record.source === 'live' && record.car && record.car !== 'unassigned'
       && record.kWh === null && !record.teslaKey
@@ -1193,6 +1200,7 @@ export function initOwner({ apiUrl }) {
     } else if (stateValue === '2' && (liveClaim || manualRow)) {
       parts.push('已拔槍 · 等待最終結算。');
     } else parts.push('充電樁而家未充電。');
+    if (estimate) parts.push('估算以即時功率及中電費率每秒更新；實際以 Tesla 紀錄為準。');
     els.liveHint.textContent = parts.join(' ');
     if (wasCharging && !charging && live.available) void refreshRecords();
   }
@@ -1259,12 +1267,16 @@ export function initOwner({ apiUrl }) {
     startChargerLive({
       apiUrl,
       getStartAt: () => {
+        const claim = state.records.find((record) => (
+          record.source === 'live' && record.car && record.car !== 'unassigned'
+          && record.kWh === null && !record.teslaKey
+        ));
         const row = state.records.find((record) => (
           record.source === 'manual' && record.car && record.car !== 'unassigned'
           && record.kWh === null && !record.teslaKey
         ));
         state.liveStartRow = row || null;
-        return row ? row.startAt : null;
+        return (claim || row) ? (claim || row).startAt : null;
       },
       getRates: () => state.rates,
       onChange: renderLive,

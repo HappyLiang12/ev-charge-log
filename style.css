@@ -485,6 +485,19 @@ select {
   font-size: 12px;
 }
 
+.live-metric--wide {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.live-metric--wide strong {
+  color: var(--accent);
+  font-size: clamp(20px, 6vw, 26px);
+}
+
 .rate-more {
   border: 1px solid var(--line);
   border-radius: 12px;

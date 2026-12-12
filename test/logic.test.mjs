@@ -18,6 +18,7 @@ import {
   familyPageUrl,
   parseChargerStatus,
   costForKwh,
+  costForKwhWindow,
   normalizeCars,
   normalizeSnapshotCoverage,
   withinSnapshotCoverage,
@@ -100,6 +101,16 @@ test('parseChargerStatus and costForKwh build the live charging estimate', () =>
   assert.equal(status.energyWh, null);
   assert.equal(costForKwh(10, [rate], '2026-11-14T13:00:00.000Z'), 18.49);
   assert.equal(costForKwh(10, [rate], '2026-11-14T04:00:00.000Z'), 14.19);
+});
+
+test('costForKwhWindow splits a live estimate at the peak boundaries', () => {
+  // 06:00Z = 14:00 HKT, 10:00Z = 18:00 HKT; the 16:00 boundary splits it evenly.
+  assert.equal(costForKwhWindow(10, '2026-11-14T06:00:00.000Z', '2026-11-14T10:00:00.000Z', [rate]), 16.34);
+  // 23:00 HKT (15:00Z) ends peak: 10 kWh over 22:00-00:00 is half peak, half off-peak.
+  assert.equal(costForKwhWindow(10, '2026-11-14T14:00:00.000Z', '2026-11-14T16:00:00.000Z', [rate]), 16.34);
+  assert.equal(costForKwhWindow(10, '2026-11-14T04:00:00.000Z', '2026-11-14T06:00:00.000Z', [rate]), 14.19);
+  assert.equal(costForKwhWindow(0, '2026-11-14T04:00:00.000Z', '2026-11-14T06:00:00.000Z', [rate]), 0);
+  assert.equal(costForKwhWindow(10, '2026-11-14T04:00:00.000Z', '2026-11-14T06:00:00.000Z', []), null);
 });
 
 test('formatHkTime12 and formatHkRange use Hong Kong time with AM/PM', () => {
