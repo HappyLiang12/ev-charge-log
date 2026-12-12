@@ -221,6 +221,29 @@ function heartbeatClaim_(match, snapshot, nowMs) {
   return claim;
 }
 
+// Shared by heartbeat and the family liveClaim fallback. The stable eventKey
+// makes a retry idempotent, and a record that already announced its end never
+// gets a late start row.
+function ensureStartNotification_(record) {
+  if (!record || record.source !== 'live' || !record.id || record.car === 'unassigned') return null;
+  if (record.kWh !== null && record.kWh !== undefined) return null;
+  if (record.teslaKey) return null;
+  var eventKey = record.id + ':start';
+  var existing = findNotificationByEventKey_(eventKey);
+  if (existing) return existing;
+  if (findNotificationByEventKey_(record.id + ':end')) return null;
+  var car = findCar_(record.car);
+  return appendNotification_({
+    eventKey: eventKey,
+    type: 'start',
+    recordId: record.id,
+    car: record.car,
+    carName: (car && car.name) || record.car,
+    startAt: record.startAt,
+    status: 'pending',
+  });
+}
+
 // End notifications are only queued for records that already announced a start,
 // so a session assigned after completion never produces an end-only message.
 function notificationCost_(record, rates) {
@@ -407,15 +430,7 @@ function heartbeatTick(event) {
     if (!created) return null;
     var notification;
     try {
-      notification = appendNotification_({
-        eventKey: created.id + ':start',
-        type: 'start',
-        recordId: created.id,
-        car: created.car,
-        carName: (findCar_(created.car) || {}).name || created.car,
-        startAt: created.startAt,
-        status: 'pending',
-      });
+      notification = ensureStartNotification_(created);
     } catch (error) {
       // The live claim is already written, so retry the start row on the next
       // tick instead of losing it (and with it the end row): clearing the

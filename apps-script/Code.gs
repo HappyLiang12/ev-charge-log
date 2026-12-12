@@ -891,6 +891,16 @@ function cacheLiveClaim_(cache, key, payload) {
   return payload;
 }
 
+// The claim is already durable, so a start append failure must not turn the
+// request into an error; the next liveClaim or heartbeat retries the row.
+function ensureStartNotificationSafe_(record) {
+  try {
+    return ensureStartNotification_(record);
+  } catch (error) {
+    return null;
+  }
+}
+
 // The family page runs this once when it opens while the charger is charging.
 // It returns an existing claim or a cached verdict without provider calls, and
 // matches the latest crop against the requested car only.
@@ -905,6 +915,7 @@ function liveClaimAction_(data) {
     for (var i = 0; i < records.length; i += 1) {
       var record = records[i];
       if (record.source === 'live' && record.car === car.id && record.kWh === null && !record.teslaKey) {
+        ensureStartNotificationSafe_(record);
         return { existing: record };
       }
     }
@@ -998,9 +1009,11 @@ function liveClaimAction_(data) {
       evidenceUrl: snapshot.driveUrl,
     };
     appendLog_(claim);
+    ensureStartNotificationSafe_(claim);
     return { claim: claim };
   });
   if (created.existing) {
+    ensureStartNotificationSafe_(created.existing);
     return { status: 'claimed', existing: true, claimId: created.existing.id, snapshotId: snapshot.id, confidence: null, reason: 'already claimed' };
   }
   return cacheLiveClaim_(cache, plan.cacheKey, {
