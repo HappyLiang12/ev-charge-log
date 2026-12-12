@@ -262,8 +262,23 @@ test('recordImage logs the cache miss and the cache hit', () => {
   assert.equal(hitEvents.length, 1);
   assert.equal(hitEvents[0].cacheHit, true);
   assert.equal(hitEvents[0].driveMs, 0);
-  assert.equal(hitEvents[0].imageBytes, miss.image.length);
+  // imageBytes is raw image bytes on both paths; the cache stores base64, whose
+  // character length is ~4/3 of the image size, so it must be converted back.
+  assert.equal(hitEvents[0].imageBytes, SNAPSHOT_BYTES);
+  assert.equal(hitEvents[0].imageBytes, Buffer.from(hit.image, 'base64').length);
+  assert.equal(hitEvents[0].imageBytes, missEvents[0].imageBytes);
+  assert.equal(hitEvents[0].imageBytes === hit.image.length, false);
   assertWhitelisted(env, hitEvents[0]);
+});
+
+test('base64ByteLength_ matches the decoded byte count for base64 output', () => {
+  const { env } = instrumented();
+  for (const size of [1, 2, 3, 4, 5, 6, 480, 1024]) {
+    const encoded = Buffer.alloc(size, 0xab).toString('base64');
+    assert.equal(env.context.base64ByteLength_(encoded), size, `size ${size}`);
+  }
+  assert.equal(env.context.base64ByteLength_(''), 0);
+  assert.equal(env.context.base64ByteLength_(null), 0);
 });
 
 test('outbox logs only the pending count', () => {
