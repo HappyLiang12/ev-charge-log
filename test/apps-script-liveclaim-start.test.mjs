@@ -10,7 +10,7 @@ function liveRecord(overrides = {}) {
   return {
     id: 'live-1',
     car: 'ix3',
-    startAt: '2026-12-12T03:39:00.000Z',
+    startAt: new Date(Date.now() - 5 * 60 * 1000).toISOString(),
     kWh: null,
     teslaKey: '',
     source: 'live',
@@ -167,13 +167,22 @@ test('liveClaim backfills a missing start row on an existing open claim', () => 
   assert.equal(notifications[0].eventKey, 'live-1:start');
 });
 
-test('liveClaim keeps the claim when the start append fails', () => {
+test('liveClaim keeps the claim when the start append fails and retries later', () => {
   const env = liveClaimEnv();
+  const append = env.context.appendNotification_;
   env.context.appendNotification_ = () => { throw new Error('Notifications sheet unavailable'); };
   const result = plain(env.call('liveClaimAction_', { car: 'ix3' }));
   assert.equal(result.status, 'claimed');
   assert.equal(plain(env.call('readLog_')).length, 1);
   assert.equal(plain(env.call('readNotifications_')).length, 0);
+
+  env.context.appendNotification_ = append;
+  const retried = plain(env.call('liveClaimAction_', { car: 'ix3' }));
+  assert.equal(retried.existing, true);
+  assert.equal(retried.claimId, result.claimId);
+  const notifications = plain(env.call('readNotifications_'));
+  assert.equal(notifications.length, 1);
+  assert.equal(notifications[0].eventKey, result.claimId + ':start');
 });
 
 test('liveClaim writes no start row for not charging, no snapshot, or another car', () => {
