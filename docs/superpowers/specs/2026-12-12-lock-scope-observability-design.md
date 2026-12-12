@@ -1,6 +1,6 @@
 # Lock Scope, Read Caching, and Sender Observability Design
 
-**Status:** Proposed
+**Status:** Phase 0 implemented on `feat/perf-observability` (`b9f5b4e`..`a1ad86e`, with the final-review fixes on the same branch); Phases 1–4 approved but not started or deployed.
 **Date:** 2026-12-12
 **Scope:** Apps Script API lock contention, family/owner UI latency, WhatsApp sender connection observability.
 
@@ -85,7 +85,7 @@ Add structured, privacy-safe logs to:
 
 - `doGet` and `doPost`: action, total ms, lock wait ms, lock hold ms, ok/error class.
 - Image paths: Drive time, image bytes, cache hit.
-- `outbox`: pending count, sent count, lock wait.
+- `outbox`: pending count only. The outbox lock wait and ok/error class come from the sibling `evt:"api"` event for the same request, and `sent` is not emitted because acks are a separate `ackNotification` action.
 - Sender: connection open/close with timestamp and status code; no JID or content.
 
 Collect a 24-48 hour baseline. No thresholds are set until the baseline exists.
@@ -130,7 +130,7 @@ Allowed fields only:
 | `evt` | `api`, `image`, `outbox`, or `wa` |
 | `action` | API action or endpoint name |
 | `ms` | Total duration |
-| `lockWaitMs` | Time spent waiting for the script lock |
+| `lockWaitMs` | Time spent waiting for the script lock on the `evt:"api"` event for the request; recorded even when `waitLock` throws its timeout error |
 | `lockHoldMs` | Time the lock was held |
 | `ok` | Boolean outcome |
 | `errorClass` | Sanitized class (`lock_timeout`, `validation`, `network`, etc.) |
@@ -138,12 +138,15 @@ Allowed fields only:
 | `bytes` | Response/image size only |
 | `cacheHit` | Boolean |
 | `driveMs` | Drive/URL fetch duration |
-| `imageBytes` | Image byte count |
-| `pending` / `sent` | Outbox counts only |
+| `imageBytes` | Image byte count (raw bytes, not base64 characters) |
+| `pending` | Outbox pending row count; emitted by `evt:"outbox"` only |
+| `sent` | Whitelisted but not emitted in Phase 0: the outbox read reports no ack count, and `ackNotification` is a separate action |
 | `waStatus` | Numeric WhatsApp close status |
 | `at` | ISO timestamp |
 
 The helper must whitelist these keys. Any extra key, including IDs or JIDs, is dropped.
+
+`lock_timeout` matches wait/acquire wording next to `lock` as a whole word (for example `lock timeout`, `could not acquire lock`, `waitLock timed out`); messages such as `blocked` or `clock skew` stay in the generic `error` class.
 
 ## Acceptance
 
