@@ -602,6 +602,18 @@ function driveThumbnailBase64_(fileId, stats) {
   return base64;
 }
 
+// The thumbnail cache stores base64 text; the monitoring contract reports raw
+// image bytes, so convert the character count back exactly (4 chars carry 3
+// bytes, minus one byte per trailing '=' pad) without changing the cache value.
+function base64ByteLength_(text) {
+  var value = String(text || '').replace(/\s+/g, '');
+  if (!value) return 0;
+  var padding = 0;
+  while (padding < 2 && value.charAt(value.length - 1 - padding) === '=') padding += 1;
+  var bytes = Math.floor(value.length * 3 / 4) - padding;
+  return bytes > 0 ? bytes : 0;
+}
+
 function driveFileIdFromUrl_(url) {
   var text = String(url || '');
   var match = text.match(/\/d\/([A-Za-z0-9_-]{10,})/) || text.match(/[?&]id=([A-Za-z0-9_-]{10,})/);
@@ -676,7 +688,7 @@ function recordImagePayload_(recordId) {
     evt: 'image',
     action: 'recordImage',
     driveMs: imageStats.driveMs,
-    imageBytes: imageStats.bytes || (image ? image.length : 0),
+    imageBytes: imageStats.bytes || base64ByteLength_(image),
     cacheHit: imageStats.cacheHit,
   });
   return {
