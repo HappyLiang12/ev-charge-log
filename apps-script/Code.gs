@@ -29,9 +29,14 @@ function logEvent_(event) {
   }
 }
 
+// A lock timeout is a wait or acquire failure, so the class needs "lock" as a
+// whole word near timeout/acquire wording; bare /lock/ would also match
+// "blocked" and "clock skew".
+var LOCK_TIMEOUT_RE_ = /(?:\block\b|waitLock)[\s\S]{0,40}?(?:timeout|timed out|acquire|obtain)|(?:could not|cannot|unable to|failed to)[\s\S]{0,20}?(?:acquire|obtain)[\s\S]{0,20}?\block\b/i;
+
 function errorClass_(error) {
   var message = String((error && error.message) || error || '');
-  if (/lock/i.test(message)) return 'lock_timeout';
+  if (LOCK_TIMEOUT_RE_.test(message)) return 'lock_timeout';
   if (/Unknown|Invalid|Missing/i.test(message)) return 'validation';
   return 'error';
 }
@@ -63,8 +68,8 @@ function doGet(e) {
     // Reads migrate headers (ensureHeader_ writes), so they share the POST lock.
     var lock = LockService.getScriptLock();
     var waitStart = Date.now();
-    lock.waitLock(30000);
-    lockWaitMs = Date.now() - waitStart;
+    // waitLock throws on timeout; the finally keeps the measured wait.
+    try { lock.waitLock(30000); } finally { lockWaitMs = Date.now() - waitStart; }
     var holdStart = Date.now();
     try {
       if (params.latestImage !== undefined) action = 'latestImage';
@@ -138,8 +143,7 @@ function doPost(e) {
     if (requestedAction === 'snapshot') {
       var snapshotLock = LockService.getScriptLock();
       var snapshotWaitStart = Date.now();
-      snapshotLock.waitLock(30000);
-      lockWaitMs = Date.now() - snapshotWaitStart;
+      try { snapshotLock.waitLock(30000); } finally { lockWaitMs = Date.now() - snapshotWaitStart; }
       var snapshotHoldStart = Date.now();
       try {
         var snapshotResult = json_(merge_({ ok: true }, snapshotAction_(data)));
@@ -152,8 +156,7 @@ function doPost(e) {
     }
     var lock = LockService.getScriptLock();
     var waitStart = Date.now();
-    lock.waitLock(30000);
-    lockWaitMs = Date.now() - waitStart;
+    try { lock.waitLock(30000); } finally { lockWaitMs = Date.now() - waitStart; }
     var holdStart = Date.now();
     try {
       var result;
@@ -162,7 +165,7 @@ function doPost(e) {
         logEvent_({
           evt: 'outbox',
           action: 'outbox',
-          pending: result.notifications.length,
+          pending: (result.notifications || []).length,
         });
       } else if (requestedAction === 'ackNotification') result = ackNotificationAction_(data);
       else if (requestedAction === 'delete') result = deleteAction_(data);

@@ -51,6 +51,22 @@ test('errorClass_ maps known failure shapes', () => {
   assert.equal(env.context.errorClass_(undefined), 'error');
 });
 
+test('errorClass_ matches only lock wait and acquire failures', () => {
+  const env = setup();
+  for (const message of [
+    'lock timeout',
+    'Lock timeout: another process is running',
+    'Could not acquire lock',
+    'Failed to acquire lock',
+    'waitLock timed out',
+  ]) {
+    assert.equal(env.context.errorClass_(new Error(message)), 'lock_timeout', message);
+  }
+  for (const message of ['request blocked by another client', 'clock skew detected', 'blocked']) {
+    assert.notEqual(env.context.errorClass_(new Error(message)), 'lock_timeout', message);
+  }
+});
+
 test('logEvent_ writes one sanitized JSON line', () => {
   const env = setup();
   const lines = [];
@@ -190,7 +206,91 @@ test('image and outbox paths emit the monitoring fields', () => {
   assert.match(source, /imageBytes/);
   assert.match(source, /cacheHit/);
   assert.match(source, /evt:\s*'outbox'/);
-  assert.match(source, /pending:\s*result\.notifications\.length/);
+  // The outbox event reads the row list defensively: a result shape without a
+  // notifications field must not break the request.
+  assert.match(source, /pending:\s*\(result\.notifications \|\| \[\]\)\.length/);
+  assert.doesNotMatch(source, /pending:\s*result\.notifications\.length/);
+});
+
+// waitLock throws on the real 30-second lock timeout. The wait must still be
+// measured, and the response envelope must stay the plain error body.
+function sleepSync(ms) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) { /* measurable lock wait */ }
+}
+
+function throwingLock(env, delayMs = 20) {
+  let releaseCalls = 0;
+  env.context.LockService = {
+    getScriptLock: () => ({
+      waitLock() {
+        sleepSync(delayMs);
+        throw new Error('Lock timeout: another process is running');
+      },
+      releaseLock() { releaseCalls += 1; },
+    }),
+  };
+  return () => releaseCalls;
+}
+
+function assertLockTimeout(env, captured, action) {
+  assert.equal(captured.length, 1);
+  assert.equal(captured[0].evt, 'api');
+  assert.equal(captured[0].action, action);
+  assert.equal(captured[0].ok, false);
+  assert.equal(captured[0].errorClass, 'lock_timeout');
+  assert.equal(captured[0].lockWaitMs > 0, true);
+  assert.equal(captured[0].lockHoldMs, 0);
+  assertWhitelisted(env, captured[0]);
+}
+
+test('doGet records the lock wait when waitLock throws', () => {
+  const { env, captured } = instrumented();
+  const releaseCalls = throwingLock(env);
+  const response = JSON.parse(env.call('doGet', { parameter: { car: 'model3' } }).getContent());
+  assert.equal(response.ok, false);
+  assert.match(response.error, /Lock timeout/);
+  // doGet names the action inside the locked section, so a lock timeout is
+  // reported as "unknown"; the wait and class are still measured.
+  assertLockTimeout(env, captured, 'unknown');
+  assert.equal(JSON.stringify(captured[0]).includes('model3'), false);
+  assert.equal(releaseCalls(), 0);
+});
+
+test('doPost locked action records the lock wait when waitLock throws', () => {
+  const { env, captured } = instrumented();
+  const releaseCalls = throwingLock(env);
+  const response = send(env, { action: 'delete', id: 'missing-record' });
+  assert.equal(response.ok, false);
+  assert.match(response.error, /Lock timeout/);
+  assertLockTimeout(env, captured, 'delete');
+  assert.equal(JSON.stringify(captured[0]).includes('missing-record'), false);
+  assert.equal(releaseCalls(), 0);
+});
+
+test('doPost snapshot records the lock wait when waitLock throws', () => {
+  const { env, captured } = instrumented({ props: { RELAY_HMAC_SECRET: RELAY_SECRET } });
+  const releaseCalls = throwingLock(env);
+  const response = send(env, snapshotBody());
+  assert.equal(response.ok, false);
+  assert.match(response.error, /Lock timeout/);
+  assertLockTimeout(env, captured, 'snapshot');
+  assert.equal(releaseCalls(), 0);
+});
+
+test('outbox without a notifications field still returns the envelope', () => {
+  const { env, captured } = instrumented({ props: { RELAY_HMAC_SECRET: RELAY_SECRET } });
+  // Early-return shapes (for example a future lock-free read) may answer
+  // without a row list; the monitoring line must not throw.
+  env.context.outboxAction_ = () => ({ enabled: false });
+  const response = send(env, { action: 'outbox' });
+  assert.deepEqual(response, { ok: true, enabled: false });
+  const events = captured.filter((event) => event.evt === 'outbox');
+  assert.equal(events.length, 1);
+  assert.equal(events[0].pending, 0);
+  assert.equal(captured.filter((event) => event.evt === 'api').length, 1);
+  assert.equal(captured.filter((event) => event.evt === 'api')[0].ok, true);
+  assertWhitelisted(env, events[0]);
 });
 
 const RELAY_SECRET = 'observability-relay-secret';
