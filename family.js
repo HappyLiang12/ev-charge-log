@@ -116,6 +116,8 @@ export function initFamily({ apiUrl, carId }) {
     liveState: byId('familyLiveState'),
     livePower: byId('familyLivePower'),
     liveSample: byId('familyLiveSample'),
+    liveCost: byId('familyLiveCost'),
+    liveCostNote: byId('familyLiveCostNote'),
     unassigned: byId('familyUnassigned'),
     unassignedEmpty: byId('familyUnassignedEmpty'),
     liveHint: byId('familyLiveHint'),
@@ -616,6 +618,11 @@ export function initFamily({ apiUrl, carId }) {
     els.liveState.dataset.state = !live.available ? 'warn' : charging ? 'charging' : 'idle';
     els.livePower.textContent = live.available && live.powerW > 0 ? `${(live.powerW / 1000).toFixed(1)} kW` : '—';
     els.liveSample.textContent = live.sampledAt ? formatHkTime12(live.sampledAt) : '—';
+    const estimate = live.active && Number.isFinite(live.cost) && Number.isFinite(live.kWh);
+    els.liveCost.textContent = estimate ? `$${live.cost.toFixed(3)}` : '—';
+    els.liveCostNote.textContent = estimate
+      ? `估算電費 · 約 ${live.kWh.toFixed(2)} kWh`
+      : '估算電費';
     const claimed = pendingStartRecord(state.server);
     const parts = [];
     if (!live.available) parts.push('暫時讀取唔到充電樁狀態，會自動重試。');
@@ -630,6 +637,7 @@ export function initFamily({ apiUrl, carId }) {
     } else if (stateValue === '2' && claimed) {
       parts.push('已拔槍 · 等待最終結算。');
     } else parts.push('充電樁而家未充電。');
+    if (estimate) parts.push('估算以即時功率及中電費率每秒更新；實際以 Tesla 紀錄為準。');
     els.liveHint.textContent = parts.join(' ');
     if (wasCharging && !charging && live.available) void refreshRecords();
     if (charging) void maybeClaimLive();
@@ -802,9 +810,12 @@ export function initFamily({ apiUrl, carId }) {
   if (apiUrl) {
     startChargerLive({
       apiUrl,
-      // The family panel only shows charger state; usage comes from server
-      // records after the session is matched, so there is no local start time.
-      getStartAt: () => null,
+      // The live claim's start is the best available session start until sync
+      // replaces the estimate with Tesla's metered session.
+      getStartAt: () => {
+        const claim = pendingStartRecord(state.server);
+        return claim ? claim.startAt : null;
+      },
       getRates: () => state.rates,
       onChange: renderLive,
     });

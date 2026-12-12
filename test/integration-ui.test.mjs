@@ -129,6 +129,28 @@ test('family UI: a live claim shows the auto-claim state', { timeout: 20000 }, a
   }
 });
 
+test('family UI: the live estimate ticks up every second for an open claim', { timeout: 20000 }, async () => {
+  const startAt = new Date(Date.now() - 10 * 60 * 1000).toISOString();
+  const sheets = defaultSheets({
+    records: [{ id: 'live-claim', car: 'model3', startAt, kWh: null, source: 'live' }],
+  });
+  const harness = await createHarness({ sheets, livePowerW: 7200 });
+  const ui = await loadUi({ apiUrl: harness.apiUrl, query: '?car=model3' });
+  try {
+    const costEl = ui.document.getElementById('familyLiveCost');
+    await waitFor(() => /^\$\d+\.\d{3}$/.test(costEl.textContent), 12000);
+    const first = Number(costEl.textContent.slice(1));
+    await new Promise((resolve) => setTimeout(resolve, 2200));
+    const second = Number(costEl.textContent.slice(1));
+    assert.ok(second > first, `${second} should exceed ${first}`);
+    assert.match(ui.document.getElementById('familyLiveCostNote').textContent, /估算電費 · 約 \d+\.\d\d kWh/);
+    assert.match(ui.document.getElementById('familyLiveHint').textContent, /每秒更新/);
+  } finally {
+    ui.close();
+    await harness.close();
+  }
+});
+
 test('family UI: recent records are newest first when the API returns ascending', { timeout: 20000 }, async () => {
   const sheets = defaultSheets({
     records: [
@@ -400,8 +422,8 @@ test('family UI: charging shows the live panel without a start control', { timeo
     assert.match(ui.document.getElementById('familyLiveState').textContent, /充電中/);
     assert.match(ui.document.getElementById('familyLivePower').textContent, /6\.5 kW/);
     assert.ok(ui.document.getElementById('familyLiveSample'));
-    assert.equal(ui.document.getElementById('familyLiveKwh'), null);
-    assert.equal(ui.document.getElementById('familyLiveCost'), null);
+    assert.equal(ui.document.getElementById('familyLiveCost').textContent, '—');
+    assert.match(ui.document.getElementById('familyLiveCostNote').textContent, /估算電費/);
     assert.match(ui.document.getElementById('familyLiveHint').textContent, /完成後會自動配對/);
     assert.equal(ui.document.getElementById('startBtn'), null);
   } finally {
@@ -876,7 +898,8 @@ test('owner UI: one pending list includes manual starts and unassigned charger s
     assert.equal(ui.document.getElementById('ownerLivePower').textContent, '7.2 kW');
     assert.ok(ui.document.getElementById('ownerLiveSample'));
     assert.equal(ui.document.getElementById('ownerLiveKwh'), null);
-    assert.equal(ui.document.getElementById('ownerLiveCost'), null);
+    await waitFor(() => /^\$\d+\.\d{3}$/.test(ui.document.getElementById('ownerLiveCost').textContent), 12000);
+    assert.match(ui.document.getElementById('ownerLiveCostNote').textContent, /估算電費 · 約 \d+\.\d\d kWh/);
     await waitFor(() => /手動開始/.test(ui.document.getElementById('ownerLiveHint').textContent), 12000);
   } finally {
     ui.close();

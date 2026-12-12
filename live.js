@@ -1,12 +1,18 @@
 import { fetchChargerStatus } from './api.js';
-import { costForKwh } from './logic.js';
+import { costForKwh, costForKwhWindow } from './logic.js';
+
+// A hidden tab or a slept laptop can leave a large gap between samples; cap the
+// projected segment so the estimate does not bill hours at a stale power.
+const MAX_PROJECTION_MS = 6 * 60 * 1000;
 
 export function startChargerLive({ apiUrl, getStartAt, getRates, onChange, pollMs = 300000 }) {
   let stopped = false;
   let responded = false;
   let lastSampleAt = null;
   let lastPowerW = 0;
+  let lastEnergyWh = null;
   let accumulatedKwh = 0;
+  let accumulatedCost = 0;
   let startedFor = null;
   let polling = false;
   let live = {
@@ -34,11 +40,22 @@ export function startChargerLive({ apiUrl, getStartAt, getRates, onChange, pollM
   function snapshot(now = Date.now()) {
     if (!responded) return null;
     if (!startedFor) return neutralSnapshot();
-    // A failed read freezes the estimate instead of billing the stale power.
-    const hours = live.available && lastSampleAt !== null
-      ? Math.max(0, now - lastSampleAt) / 3600000
+    // A failed read or a stopped charger freezes the estimate instead of
+    // billing stale power between the 5-minute status polls.
+    const hours = live.available && live.charging && lastSampleAt !== null
+      ? Math.min(Math.max(0, now - lastSampleAt), MAX_PROJECTION_MS) / 3600000
       : 0;
-    const kwh = accumulatedKwh + lastPowerW * hours / 1000;
+    const segmentKwh = lastPowerW * hours / 1000;
+    const segmentCost = hours > 0 ? costForKwh(segmentKwh, getRates(), new Date(now).toISOString()) : 0;
+    const kwh = accumulatedKwh + segmentKwh;
+    // Rates may arrive after the first seed; retry the accumulated window rather
+    // than latching the tile to "—" for the rest of the session.
+    let costBase = accumulatedCost;
+    if (costBase === null && lastSampleAt !== null && accumulatedKwh > 0) {
+      costBase = costForKwhWindow(
+        accumulatedKwh, startedFor, new Date(lastSampleAt).toISOString(), getRates(),
+      );
+    }
     return {
       active: true,
       charging: live.charging,
@@ -47,7 +64,11 @@ export function startChargerLive({ apiUrl, getStartAt, getRates, onChange, pollM
       state: live.state,
       sampledAt: live.sampledAt,
       kWh: Math.max(0, kwh),
-      cost: costForKwh(kwh, getRates(), new Date(now).toISOString()),
+      // A page first opened after charging stopped has no observed energy; show
+      // no estimate rather than a misleading $0.000.
+      cost: kwh <= 0 || costBase === null || segmentCost === null
+        ? null
+        : costBase + segmentCost,
     };
   }
 
@@ -59,7 +80,9 @@ export function startChargerLive({ apiUrl, getStartAt, getRates, onChange, pollM
     startedFor = start;
     lastSampleAt = null;
     lastPowerW = 0;
+    lastEnergyWh = null;
     accumulatedKwh = 0;
+    accumulatedCost = 0;
   }
 
   async function poll() {
@@ -78,13 +101,40 @@ export function startChargerLive({ apiUrl, getStartAt, getRates, onChange, pollM
           accumulatedKwh = next.energyWh !== null
             ? next.energyWh / 1000
             : next.powerW * elapsedHours / 1000;
+          accumulatedCost = costForKwhWindow(
+            accumulatedKwh, startedFor, new Date(now).toISOString(), getRates(),
+          );
         } else {
-          const hours = Math.max(0, now - lastSampleAt) / 3600000;
-          accumulatedKwh += (lastPowerW + next.powerW) / 2 * hours / 1000;
-          if (next.energyWh !== null) accumulatedKwh = next.energyWh / 1000;
+          // Only bill time that was charging; a stop since the last poll must
+          // not keep adding at the previous power. Fold at the power already
+          // used for the per-second projection so the tile never steps back.
+          if (live.available && live.charging) {
+            const hours = Math.min(Math.max(0, now - lastSampleAt), MAX_PROJECTION_MS) / 3600000;
+            const segmentKwh = lastPowerW * hours / 1000;
+            const segmentCost = costForKwh(segmentKwh, getRates(), new Date(now).toISOString());
+            accumulatedKwh += segmentKwh;
+            if (accumulatedCost === null) {
+              accumulatedCost = costForKwhWindow(
+                accumulatedKwh, startedFor, new Date(now).toISOString(), getRates(),
+              );
+            } else if (segmentCost === null) {
+              accumulatedCost = null;
+            } else {
+              accumulatedCost += segmentCost;
+            }
+          }
+          // The status cache can return the same session energy for minutes;
+          // only adopt a changed value, or the displayed interval is undone.
+          if (next.energyWh !== null && next.energyWh !== lastEnergyWh) {
+            accumulatedKwh = next.energyWh / 1000;
+            accumulatedCost = costForKwhWindow(
+              accumulatedKwh, startedFor, new Date(now).toISOString(), getRates(),
+            );
+          }
         }
         lastSampleAt = now;
         lastPowerW = next.powerW;
+        lastEnergyWh = next.energyWh;
       }
       live = next;
     } catch {
