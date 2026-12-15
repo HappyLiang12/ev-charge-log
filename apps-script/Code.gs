@@ -921,7 +921,9 @@ function liveClaimAction_(data) {
       }
     }
     var snapshot = readLatestSnapshot_();
-    if (!snapshot) return { result: { status: 'no_snapshot', reason: 'no snapshot' } };
+    if (!snapshot || !snapshotIsFresh_(snapshot, nowMs)) {
+      return { result: { status: 'no_snapshot', reason: snapshot ? 'snapshot stale' : 'no snapshot' } };
+    }
     var cacheKey = 'liveClaim:' + car.id + ':' + snapshot.id;
     if (cache) {
       var cached = cache.get(cacheKey);

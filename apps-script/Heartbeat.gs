@@ -403,8 +403,9 @@ function heartbeatTick(event) {
     return { ok: true, skipped: 'vision_off', claimed: false };
   }
   var snapshot = readLatestSnapshot_();
-  if (!snapshot) {
-    heartbeatSet_(props, 'ATTEMPTED', 'true');
+  if (!snapshot || !snapshotIsFresh_(snapshot, now)) {
+    // No identification was attempted, so leave ATTEMPTED clear and try again
+    // once a fresh snapshot arrives; the claim stays unclaimed until then.
     return { ok: true, skipped: 'no_snapshot', claimed: false };
   }
   var image = readDriveImageBase64_(snapshot.driveFileId);

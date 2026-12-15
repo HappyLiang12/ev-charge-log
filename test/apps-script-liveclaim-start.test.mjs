@@ -85,7 +85,7 @@ test('ensureStartNotification_ retries after an append failure without touching 
   assert.equal(plain(env.call('readNotifications_')).length, 1);
 });
 
-function liveClaimEnv({ chargerState = 1, vlmCar = 'ix3', snapshots = true } = {}) {
+function liveClaimEnv({ chargerState = 1, vlmCar = 'ix3', snapshots = true, snapshotAgeMinutes = 0 } = {}) {
   const env = createAppsScriptEnv({
     props: { DEEPSEEK_API_KEY: 'key-1', CLOUD_VISION_API_KEY: 'key-1', TESLA_SITE_ID: 'site-1' },
     sheets: {
@@ -97,7 +97,7 @@ function liveClaimEnv({ chargerState = 1, vlmCar = 'ix3', snapshots = true } = {
       Cars: [CARS_HEADER, ['ix3', 'iX3', 'TRUE', 'x'], ['vigo', 'Vigo', 'TRUE', 'x']],
       CarPhotos: [['carId', 'fileId', 'lighting', 'active', 'createdAt'], ['ix3', 'ref-1', 'any', 'TRUE', '']],
       Snapshots: snapshots
-        ? [['id', 'capturedAt', 'driveFileId'], ['snap-1', new Date().toISOString(), 'file-1']]
+        ? [['id', 'capturedAt', 'driveFileId'], ['snap-1', new Date(Date.now() - snapshotAgeMinutes * 60000).toISOString(), 'file-1']]
         : [['id', 'capturedAt', 'driveFileId']],
       Notifications: [['id', 'eventKey', 'type', 'recordId', 'car', 'carName', 'startAt', 'status', 'attempts']],
     },
@@ -185,6 +185,24 @@ test('liveClaim keeps the claim when the start append fails and retries later', 
   assert.equal(notifications[0].eventKey, result.claimId + ':start');
 });
 
+test('snapshotIsFresh_ accepts only snapshots inside the camera window', () => {
+  const env = setup();
+  const now = Date.parse('2026-12-15T15:05:00.000Z');
+  assert.equal(env.call('snapshotIsFresh_', { id: 's', capturedAt: new Date(now - 600000).toISOString() }, now), true);
+  assert.equal(env.call('snapshotIsFresh_', { id: 's', capturedAt: new Date(now - 600001).toISOString() }, now), false);
+  assert.equal(env.call('snapshotIsFresh_', { id: 's', capturedAt: 'not-a-date' }, now), false);
+  assert.equal(env.call('snapshotIsFresh_', null, now), false);
+});
+
+test('liveClaim refuses a stale snapshot and leaves the session unclaimed', () => {
+  const env = liveClaimEnv({ snapshotAgeMinutes: 30 });
+  const result = plain(env.call('liveClaimAction_', { car: 'ix3' }));
+  assert.equal(result.status, 'no_snapshot');
+  assert.equal(result.reason, 'snapshot stale');
+  assert.equal(plain(env.call('readLog_')).length, 0);
+  assert.equal(plain(env.call('readNotifications_')).length, 0);
+});
+
 test('liveClaim writes no start row for not charging, no snapshot, or another car', () => {
   const idle = liveClaimEnv({ chargerState: 0 });
   assert.equal(plain(idle.call('liveClaimAction_', { car: 'ix3' })).status, 'not_charging');
@@ -199,7 +217,7 @@ test('liveClaim writes no start row for not charging, no snapshot, or another ca
   assert.equal(plain(otherCar.call('readNotifications_')).length, 0);
 });
 
-function heartbeatEnv() {
+function heartbeatEnv({ snapshotAt = '2026-12-05T01:31:00.000Z' } = {}) {
   return createAppsScriptEnv({
     props: {
       SHEET_ID: 'fake-sheet',
@@ -215,7 +233,7 @@ function heartbeatEnv() {
       ],
       Cars: [CARS_HEADER, ['ix3', 'iX3', 'TRUE', 'x']],
       CarPhotos: [['carId', 'fileId', 'lighting', 'active', 'createdAt', 'view'], ['ix3', 'ref-1', 'day', 'TRUE', '', 'side']],
-      Snapshots: [['id', 'capturedAt', 'driveFileId'], ['snap-1', '2026-12-05T01:31:00.000Z', 'file-1']],
+      Snapshots: [['id', 'capturedAt', 'driveFileId'], ['snap-1', snapshotAt, 'file-1']],
       Notifications: [['id', 'eventKey', 'type', 'recordId', 'car', 'carName', 'startAt', 'status', 'attempts']],
     },
     fetch: (url) => {
@@ -254,6 +272,40 @@ test('heartbeat existing-claim path ensures a missing start row', () => {
   assert.equal(result.claimed, true);
   assert.equal(result.claim.id, 'live-1');
   assert.equal(result.notification.eventKey, 'live-1:start');
+  assert.equal(plain(env.call('readNotifications_')).length, 1);
+});
+
+test('heartbeat skips a stale snapshot without consuming the episode attempt', () => {
+  const env = heartbeatEnv({ snapshotAt: '2026-12-05T00:00:00.000Z' });
+  env.driveFiles.push({ id: 'file-1', getBlob: () => ({ getBytes: () => [255, 216, 1] }) });
+  env.driveFiles.push({ id: 'ref-1', getBlob: () => ({ getBytes: () => [255, 216, 2] }) });
+
+  const result = plain(env.call('heartbeatTick', Date.parse('2026-12-05T01:31:30.000Z')));
+  assert.equal(result.skipped, 'no_snapshot');
+  assert.equal(result.claimed, false);
+  assert.equal(env.props.HEARTBEAT_ATTEMPTED, undefined);
+  assert.equal(plain(env.call('readLog_')).length, 0);
+  assert.equal(plain(env.call('readNotifications_')).length, 0);
+});
+
+test('heartbeat claims once a fresh snapshot arrives in the same episode', () => {
+  const env = heartbeatEnv({ snapshotAt: '2026-12-05T00:00:00.000Z' });
+  env.driveFiles.push({ id: 'file-1', getBlob: () => ({ getBytes: () => [255, 216, 1] }) });
+  env.driveFiles.push({ id: 'ref-1', getBlob: () => ({ getBytes: () => [255, 216, 2] }) });
+  assert.equal(plain(env.call('heartbeatTick', Date.parse('2026-12-05T01:31:30.000Z'))).skipped, 'no_snapshot');
+
+  env.call('appendSnapshot_', {
+    id: 'snap-2',
+    capturedAt: '2026-12-05T01:32:20.000Z',
+    driveFileId: 'file-1',
+    width: 960,
+    height: 750,
+    crop: '0:550:960:750',
+  });
+  const result = plain(env.call('heartbeatTick', Date.parse('2026-12-05T01:32:30.000Z')));
+  assert.equal(result.claimed, true);
+  assert.equal(result.notification.eventKey, result.claim.id + ':start');
+  assert.equal(plain(env.call('readLog_')).length, 1);
   assert.equal(plain(env.call('readNotifications_')).length, 1);
 });
 
