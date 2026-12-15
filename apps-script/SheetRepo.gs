@@ -719,6 +719,13 @@ function readLatestSnapshot_() {
   return latest;
 }
 
+// Identification may only use a snapshot captured within the camera window.
+// Serving an old image to the viewer is fine; claiming from it is not.
+function snapshotIsFresh_(snapshot, nowMs) {
+  if (!snapshot || !snapshot.id || !validIso_(snapshot.capturedAt)) return false;
+  return Math.abs(nowMs - Date.parse(snapshot.capturedAt)) <= SNAPSHOT_MAX_AGE_MS_;
+}
+
 function appendSnapshot_(snapshot) {
   var sheet = sheetNamed_(openSpreadsheet_(), 'Snapshots', SNAPSHOTS_COLUMNS);
   snapshot[LOCAL_STAMP_COLUMN] = hkStamp_(snapshot.capturedAt);

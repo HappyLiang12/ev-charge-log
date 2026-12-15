@@ -145,7 +145,7 @@ test('heartbeatDue_ honors high and low intervals', () => {
   assert.equal(env.call('heartbeatDue_', plan, eleven, eleven - 31 * 60000), true);
 });
 
-function tickEnv({ charging = true, vlm = null, engine = 'plate+vlm', photos, feedback } = {}) {
+function tickEnv({ charging = true, vlm = null, engine = 'plate+vlm', photos, feedback, snapshotAt = '2026-12-05T01:31:00.000Z' } = {}) {
   let visionCalls = 0;
   let vlmCalls = 0;
   const sheets = {
@@ -157,7 +157,7 @@ function tickEnv({ charging = true, vlm = null, engine = 'plate+vlm', photos, fe
     ],
     Cars: [['id', 'name', 'active', 'createdAt'], ['vigo', 'Vigo', 'TRUE', '']],
     CarPhotos: photos || [['carId', 'fileId', 'lighting', 'active', 'createdAt', 'view'], ['vigo', 'ref-1', 'day', 'TRUE', '', 'side']],
-    Snapshots: [['id', 'capturedAt', 'driveFileId'], ['snap-1', '2026-12-05T01:31:00.000Z', 'file-1']],
+    Snapshots: [['id', 'capturedAt', 'driveFileId'], ['snap-1', snapshotAt, 'file-1']],
   };
   if (feedback) sheets.Feedback = feedback;
   const env = createAppsScriptEnv({
@@ -203,7 +203,10 @@ test('heartbeatTick creates one live claim and one start notification', () => {
 test('heartbeatTick accepts the time-driven trigger event object', () => {
   // Apps Script calls a time-driven handler with an event object, not a number.
   // The object must never reach `new Date(...)`; the numeric now path is used.
-  const { env } = tickEnv();
+  const { env } = tickEnv({
+    snapshotAt: new Date(Date.now() - 30000).toISOString(),
+    photos: [['carId', 'fileId', 'lighting', 'active', 'createdAt', 'view'], ['vigo', 'ref-1', 'any', 'TRUE', '', 'side']],
+  });
   const result = plain(env.call('heartbeatTick', { triggerUid: 't-1', authMode: 'FULL' }));
   assert.equal(result.ok, true);
   assert.equal(result.claimed, true);
