@@ -949,6 +949,7 @@ export function initOwner({ apiUrl }) {
       els.assignedEmpty.textContent = '載入中…';
     } else {
       els.assignedEmpty.hidden = assigned.length > 0;
+      if (assigned.length === 0) els.assignedEmpty.textContent = '未有已分配紀錄。';
     }
 
     els.rates.replaceChildren();
