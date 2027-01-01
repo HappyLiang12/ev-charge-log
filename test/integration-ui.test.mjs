@@ -173,8 +173,11 @@ test('family UI: recent records are newest first when the API returns ascending'
 });
 
 test('family UI: garage banner shows the car artwork and selected-period meta', { timeout: 20000 }, async () => {
+  const startAt = new Date(Date.now() - 60000).toISOString();
+  const hkNow = new Date(Date.now() + 8 * 3600000);
+  const expectedMonth = `${hkNow.getUTCFullYear()} 年 ${hkNow.getUTCMonth() + 1} 月`;
   const sheets = defaultSheets({
-    records: [assignedRecord('banner-record', '2026-12-05T05:00:00.000Z')],
+    records: [assignedRecord('banner-record', startAt)],
   });
   const harness = await createHarness({ sheets });
   const ui = await loadUi({ apiUrl: harness.apiUrl, query: '?car=model3' });
@@ -190,7 +193,7 @@ test('family UI: garage banner shows the car artwork and selected-period meta', 
       'assets/cars/model3.jpg',
     );
     assert.equal(ui.document.getElementById('familyCarArt').hidden, false);
-    assert.match(ui.document.getElementById('familyCarMeta').textContent, /2026 年 12 月/);
+    assert.ok(ui.document.getElementById('familyCarMeta').textContent.includes(expectedMonth));
     assert.match(ui.document.getElementById('familyCarMeta').textContent, /1 次/);
   } finally {
     ui.close();
@@ -381,8 +384,10 @@ test('family UI: claim an unassigned Tesla session', { timeout: 20000 }, async (
 });
 
 test('family sees a suggestion hint and no evidence', { timeout: 20000 }, async () => {
+  const recentStart = new Date(Date.now() - 2 * 86400000).toISOString();
+  const otherStart = new Date(Date.now() - 2 * 86400000 + 3600000).toISOString();
   const mine = {
-    ...unassignedRecord('u-family', '2026-11-21T04:00:00.000Z', 'din:f'),
+    ...unassignedRecord('u-family', recentStart, 'din:f'),
     suggestedCar: 'model3',
     suggestionConfidence: 0.9,
     suggestionStatus: 'matched',
@@ -390,7 +395,7 @@ test('family sees a suggestion hint and no evidence', { timeout: 20000 }, async 
     evidenceUrl: 'https://drive.google.com/file/d/file-1/view',
   };
   const other = {
-    ...unassignedRecord('u-other', '2026-11-21T03:00:00.000Z', 'din:o'),
+    ...unassignedRecord('u-other', otherStart, 'din:o'),
     suggestedCar: 'leaf',
     suggestionConfidence: 0.95,
     suggestionStatus: 'matched',
@@ -861,6 +866,19 @@ test('owner UI: dedupe rates, refresh CLP, source links, assign, and CSV', { tim
     const csv = await ui.blobs[0].text();
     assert.match(csv, /Leaf/);
     assert.match(csv, /日期,時間,車/);
+  } finally {
+    ui.close();
+    await harness.close();
+  }
+});
+
+test('owner UI: an empty month shows the empty assigned message', { timeout: 20000 }, async () => {
+  const harness = await createHarness();
+  const ui = await loadUi({ apiUrl: harness.apiUrl, query: '?owner=1' });
+  try {
+    await waitFor(() => ui.document.getElementById('ownerStatus').textContent === '已連接', 12000);
+    await waitFor(() => ui.document.getElementById('ownerAssignedEmpty').hidden === false, 12000);
+    assert.equal(ui.document.getElementById('ownerAssignedEmpty').textContent, '未有已分配紀錄。');
   } finally {
     ui.close();
     await harness.close();
